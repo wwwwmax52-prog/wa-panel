@@ -8,17 +8,15 @@ import makeWASocket, {
 } from '@whiskeysockets/baileys'
 
 // ============ НАСТРОЙКИ ============
-const QUIET_ENABLED = true       // ночью не пишем
-const QUIET_START = 23           // с 23:00 по Москве
-const QUIET_END = 7              // до 07:00
-const DAILY_LIMIT = 40           // реплик в день на аккаунт
-const MIN_DELAY_SEC = 20         // пауза между репликами
+const QUIET_ENABLED = true
+const QUIET_START = 23
+const QUIET_END = 7
+const DAILY_LIMIT = 40
+const MIN_DELAY_SEC = 20
 const MAX_DELAY_SEC = 150
-const PAUSE_BETWEEN_DIALOGS_MIN = 120 // пауза между диалогами (мин)
-const PAUSE_BETWEEN_DIALOGS_MAX = 360 // (макс, мин)
+const PAUSE_BETWEEN_DIALOGS_MIN = 120
+const PAUSE_BETWEEN_DIALOGS_MAX = 360
 
-// ============ СЦЕНАРИИ ДИАЛОГОВ ============
-// Чётные реплики говорит один аккаунт, нечётные — второй
 const DIALOGS = [
   [
     'Привет! Давно не виделись, как ты?',
@@ -100,10 +98,9 @@ for (const id of [1, 2, 3, 4]) {
   accounts[id] = { id, sock: null, qr: null, pairCode: null, status: 'запуск...', number: null, counter: 0, lastReset: Date.now(), events: [] }
 }
 
-// состояние диалогов для пар (ключ — младший номер в паре)
 const pairState = {
-  1: { running: false, dialog: null, step: 0, nextAt: null, lastDialogIdx: -1 },
-  3: { running: false, dialog: null, step: 0, nextAt: null, lastDialogIdx: -1 }
+  1: { running: false, dialog: null, step: 0, nextAt: null, lastDialogIdx: -1, restartTimer: null },
+  3: { running: false, dialog: null, step: 0, nextAt: null, lastDialogIdx: -1, restartTimer: null }
 }
 
 function logEvent(a, text) {
@@ -141,7 +138,6 @@ function pickDialog(ps) {
   return DIALOGS[idx]
 }
 
-// ---------- ДВИЖОК ДИАЛОГОВ ----------
 async function startDialog(leadId) {
   const ps = pairState[leadId]
   const a = accounts[leadId]
@@ -154,7 +150,7 @@ async function startDialog(leadId) {
   ps.dialog = pickDialog(ps)
   ps.step = 0
   logEvent(a, `▶ диалог начат (${ps.dialog.length} реплик)`)
-  scheduleNext(leadId, randomInt(20, 60))
+  scheduleNext(leadId, randomInt(10, 30))
 }
 
 function stopDialog(leadId) {
@@ -179,7 +175,7 @@ async function sendStep(leadId) {
   const b = accounts[PAIRS[leadId]]
 
   if (!a.sock || !b.sock) {
-    logEvent(a, 'пауза диалога: кто-то из пары не в сети')
+    logEvent(a, 'пауза: кто-то из пары не в сети')
     scheduleNext(leadId, 300)
     return
   }
@@ -232,19 +228,6 @@ function scheduleRestart(leadId) {
   }, pause * 1000)
 }
 
-function maybeAutoStart(id) {
-  const leadId = (id === 1 || id === 2) ? 1 : 3
-  const a = accounts[leadId]
-  const b = accounts[PAIRS[leadId]]
-  if (a.number && b.number && !pairState[leadId].running) {
-    logEvent(a, 'оба аккаунта пары онлайн — стартую диалог через минуту')
-    setTimeout(() => {
-      if (!pairState[leadId].running) startDialog(leadId)
-    }, 60000)
-  }
-}
-
-// ---------- ПОДКЛЮЧЕНИЕ АККАУНТОВ ----------
 async function startAccount(id) {
   const a = accounts[id]
   const { state, saveCreds } = await useMultiFileAuthState(`./auth_${id}`)
@@ -274,7 +257,6 @@ async function startAccount(id) {
       a.qr = null
       a.number = sock.user.id.split(':')[0]
       logEvent(a, `подключён, номер ${a.number}`)
-      maybeAutoStart(id)
     }
     if (connection === 'close') {
       const code = lastDisconnect?.error?.output?.statusCode
@@ -288,7 +270,6 @@ async function startAccount(id) {
     }
   })
 
-  // входящие только логируем (диалогом управляет движок, чтобы не было каши)
   sock.ev.on('messages.upsert', async ({ messages }) => {
     for (const msg of messages) {
       if (!msg.message || msg.key.fromMe) continue
@@ -306,9 +287,9 @@ app.use(express.urlencoded({ extended: true }))
 function pairControls(leadId) {
   const ps = pairState[leadId]
   const label = `Пара ${leadId} ↔ ${PAIRS[leadId]}`
-  let status = ps.running
+  const status = ps.running
     ? `▶ идёт диалог: реплика ${ps.step + 1}/${ps.dialog.length}`
-    : '⏹ диалог не запущен (автостарт при подключении обоих)'
+    : '⏹ диалог не запущен (автостарт в течение минуты)'
   return `<div class="pair">
     <b>${label}</b>
     <p class="${ps.running ? 'ok' : 'wait'}">${status}</p>
@@ -388,3 +369,15 @@ app.listen(PORT, () => console.log('Панель запущена на порт�
 for (const id of [1, 2, 3, 4]) {
   startAccount(id).catch(e => console.log(`Ошибка запуска acc${id}:`, e.message))
 }
+
+// автозапуск диалогов: проверка каждую минуту
+setInterval(() => {
+  for (const leadId of [1, 3]) {
+    const a = accounts[leadId]
+    const b = accounts[PAIRS[leadId]]
+    if (a.number && b.number && !pairState[leadId].running) {
+      logEvent(a, 'автозапуск диалога')
+      startDialog(leadId)
+    }
+  }
+}, 60000)
