@@ -8,14 +8,16 @@ import makeWASocket, {
 } from '@whiskeysockets/baileys'
 
 // ============ НАСТРОЙКИ ============
-const QUIET_START = 0      // тихие часы: с 00:00
-const QUIET_END = 7        // до 07:00
-const DAILY_LIMIT = 40     // макс ответов в сутки на аккаунт
-const MIN_DELAY_SEC = 30   // мин задержка ответа
-const MAX_DELAY_SEC = 180  // макс задержка
+const QUIET_ENABLED = false // тихие часы: на время теста ВЫКЛ
+const QUIET_START = 0
+const QUIET_END = 7
+const DAILY_LIMIT = 40
+const MIN_DELAY_SEC = 10    // для теста — быстро
+const MAX_DELAY_SEC = 40
+const SKIP_CHANCE = 0       // случайный пропуск: на время теста 0
 
 const PHRASES = {
-  1: ['Привет! Как дела?', 'Что нового?', 'Скучно, чем занимаешься?', 'Ты как?', 'Ага, понял)', 'Интересно, расскажи ещё', 'Ясно)', 'Давно не общались'],
+  1: ['Привет! Как дела?', 'Что нового?', 'Чем занимаешься?', 'Ты как?', 'Ага, понял)', 'Расскажи ещё', 'Ясно)', 'Давно не общались'],
   2: ['Привет, всё ок', 'Да ничего особенного, а у тебя?', 'Работаю потихоньку', 'Нормально всё', 'Понял тебя', 'Хаха, точно', 'Согласен', 'Ну рассказывай'],
   3: ['Йо, как сам?', 'Что делаешь?', 'Давно не общались', 'Ясно', 'Прикольно', 'А потом что?', 'Норм тема', 'Ага'],
   4: ['Всё путём', 'Сижу отдыхаю', 'Согласен', 'Точно-точно', 'Да нормально', 'Расскажи подробнее', 'О, кстати да', 'Хах']
@@ -26,10 +28,18 @@ const PAIRS = { 1: 2, 2: 1, 3: 4, 4: 3 }
 
 const accounts = {}
 for (const id of [1, 2, 3, 4]) {
-  accounts[id] = { id, sock: null, qr: null, pairCode: null, status: 'запуск...', number: null, counter: 0, lastReset: Date.now() }
+  accounts[id] = { id, sock: null, qr: null, pairCode: null, status: 'запуск...', number: null, counter: 0, lastReset: Date.now(), events: [] }
+}
+
+function logEvent(a, text) {
+  const time = new Date().toLocaleTimeString('ru-RU', { timeZone: 'Europe/Moscow' })
+  a.events.unshift(`[${time}] ${text}`)
+  a.events = a.events.slice(0, 6)
+  console.log(`ACC${a.id}: ${text}`)
 }
 
 function isQuietHours() {
+  if (!QUIET_ENABLED) return false
   const h = new Date().getHours()
   return h >= QUIET_START && h < QUIET_END
 }
@@ -68,17 +78,19 @@ async function startAccount(id) {
       a.qr = await QRCode.toDataURL(qr)
       a.pairCode = null
       a.status = 'Сканируй QR'
+      logEvent(a, 'жду QR')
     }
     if (connection === 'open') {
       a.status = 'Подключён ✅'
       a.qr = null
       a.number = sock.user.id.split(':')[0]
-      console.log(`Аккаунт ${id} подключён: ${a.number}`)
+      logEvent(a, `подключён, номер ${a.number}`)
     }
     if (connection === 'close') {
       const code = lastDisconnect?.error?.output?.statusCode
       a.status = 'Отключён'
-      if (code !== DisconnectReason.loggedOut) {
+      logEvent(a, `соединение закрыто, код ${code}`)
+      if (code !== 401) {
         setTimeout(() => startAccount(id), 5000)
       } else {
         a.status = 'Вышел — нужен новый QR'
@@ -87,32 +99,43 @@ async function startAccount(id) {
   })
 
   sock.ev.on('messages.upsert', async ({ messages }) => {
-    try {
-      const msg = messages[0]
-      if (!msg.message || msg.key.fromMe) return
-      const from = msg.key.remoteJid
-      if (!from.endsWith('@s.whatsapp.net')) return
+    for (const msg of messages) {
+      try {
+        if (!msg.message) continue
+        if (msg.key.fromMe) continue
+        const from = msg.key.remoteJid
+        const fromNum = from.split('@')[0]
+        logEvent(a, `входящее от ${fromNum}`)
 
-      const partner = accounts[PAIRS[id]]
-      if (!partner?.number) return
-      if (!from.startsWith(partner.number)) return
+        if (!from.endsWith('@s.whatsapp.net')) { logEvent(a, 'пропуск: не личный чат'); continue }
 
-      checkReset(a)
-      if (a.counter >= DAILY_LIMIT) return
-      if (isQuietHours()) return
-      if (Math.random() < 0.2) return
+        const partner = accounts[PAIRS[id]]
+        if (!partner?.number) { logEvent(a, `пропуск: у партнёра (acc${PAIRS[id]}) нет номера`); continue }
+        if (!from.startsWith(partner.number)) { logEvent(a, `пропуск: отправитель не партнёр (жду ${partner.number})`); continue }
 
-      a.counter++
-      const delay = (MIN_DELAY_SEC + Math.random() * (MAX_DELAY_SEC - MIN_DELAY_SEC)) * 1000
+        checkReset(a)
+        if (a.counter >= DAILY_LIMIT) { logEvent(a, 'пропуск: дневной лимит'); continue }
+        if (isQuietHours()) { logEvent(a, 'пропуск: тихие часы'); continue }
+        if (Math.random() < SKIP_CHANCE) { logEvent(a, 'пропуск: случайно (как человек)'); continue }
 
-      setTimeout(async () => {
-        try {
-          await sock.sendPresenceUpdate('composing', from)
-          await new Promise(r => setTimeout(r, 2000 + Math.random() * 3000))
-          await sock.sendMessage(from, { text: randomPhrase(id) })
-        } catch (e) { console.log(`Ошибка отправки acc${id}:`, e.message) }
-      }, delay)
-    } catch (e) { console.log('Ошибка обработки:', e.message) }
+        a.counter++
+        const delay = (MIN_DELAY_SEC + Math.random() * (MAX_DELAY_SEC - MIN_DELAY_SEC)) * 1000
+        logEvent(a, `отвечу через ${Math.round(delay / 1000)} сек`)
+
+        setTimeout(async () => {
+          try {
+            await sock.sendPresenceUpdate('composing', from)
+            await new Promise(r => setTimeout(r, 1500))
+            await sock.sendMessage(from, { text: randomPhrase(id) })
+            logEvent(a, 'ответ отправлен ✅')
+          } catch (e) {
+            logEvent(a, 'ошибка отправки: ' + e.message)
+          }
+        }, delay)
+      } catch (e) {
+        logEvent(a, 'ошибка обработки: ' + e.message)
+      }
+    }
   })
 }
 
@@ -123,13 +146,14 @@ app.use(express.urlencoded({ extended: true }))
 function card(a) {
   let inner = `<h3>Аккаунт ${a.id} <small style="color:#888">(пара: ${PAIRS[a.id]})</small></h3>
   <p class="${a.status.includes('✅') ? 'ok' : 'wait'}">${a.status}</p>`
-  if (a.number) inner += `<p>📞 ${a.number} · сегодня ответов: ${a.counter}/${DAILY_LIMIT}</p>`
+  if (a.number) inner += `<p>📞 ${a.number} · ответов сегодня: ${a.counter}/${DAILY_LIMIT}</p>`
   if (a.qr) inner += `<img src="${a.qr}" alt="QR">`
-  if (a.pairCode) inner += `<p>Код для связи:</p><p class="code">${a.pairCode}</p><p style="color:#888">WhatsApp → Связанные устройства → Связать по номеру телефона</p>`
+  if (a.pairCode) inner += `<p>Код для связи:</p><p class="code">${a.pairCode}</p>`
   inner += `<form method="post" action="/pair/${a.id}">
-    <input name="phone" placeholder="Номер телефона, напр. 79001234567">
+    <input name="phone" placeholder="Номер, напр. 79001234567">
     <button>Получить код вместо QR</button>
   </form>`
+  inner += `<div class="log">${a.events.map(e => `<div>${e}</div>`).join('') || '<div>событий пока нет</div>'}</div>`
   return `<div class="card">${inner}</div>`
 }
 
@@ -140,16 +164,18 @@ app.get('/', (req, res) => {
 <meta http-equiv="refresh" content="5"><title>WA Панель</title>
 <style>
 body{font-family:sans-serif;background:#111;color:#eee;margin:0;padding:16px}
-.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:12px}
 .card{background:#1e1e1e;border-radius:12px;padding:16px}
 img{width:100%;max-width:240px;border-radius:8px;background:#fff}
 input{padding:8px;width:100%;box-sizing:border-box;border-radius:6px;border:1px solid #444;background:#111;color:#eee}
 button{margin-top:8px;padding:10px;width:100%;border:0;border-radius:6px;background:#25D366;font-weight:bold;cursor:pointer}
-.ok{color:#25D366}.wait{color:#f1c40f}.code{font-size:24px;letter-spacing:2px;color:#f1c40f}
+.ok{color:#25D366}.wait{color:#f1c40f}.code{font-size:22px;letter-spacing:2px;color:#f1c40f}
+.log{margin-top:10px;background:#111;border-radius:8px;padding:10px;font-size:12px;color:#8ab4f8;word-break:break-all}
+.log div{margin-bottom:4px;border-bottom:1px solid #222;padding-bottom:4px}
 </style></head><body>
 <h2>📱 Панель WhatsApp-ботов</h2>
 <div class="grid">${cards}</div>
-<p style="color:#888">Страница обновляется сама каждые 5 секунд</p>
+<p style="color:#888">Обновление каждые 5 сек</p>
 </body></html>`)
 })
 
@@ -158,7 +184,7 @@ app.post('/pair/:id', async (req, res) => {
   const phone = (req.body.phone || '').replace(/\D/g, '')
   const a = accounts[id]
   try {
-    if (!a.sock || !phone) throw new Error('Проверь номер или подожди запуска')
+    if (!a.sock || !phone) throw new Error('проверь номер')
     a.pairCode = await a.sock.requestPairingCode(phone)
   } catch (e) {
     a.pairCode = 'Ошибка: ' + e.message
