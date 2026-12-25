@@ -9,8 +9,8 @@ import makeWASocket, {
 
 // ============ НАСТРОЙКИ ============
 const QUIET_ENABLED = true
-const QUIET_START = 23
-const QUIET_END = 7
+const QUIET_START = 12
+const QUIET_END = 19
 const DAILY_LIMIT = 40
 const MIN_DELAY_SEC = 20
 const MAX_DELAY_SEC = 150
