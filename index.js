@@ -8,13 +8,14 @@ import makeWASocket, {
 } from '@whiskeysockets/baileys'
 
 // ============ НАСТРОЙКИ ============
-const QUIET_ENABLED = false // тихие часы: на время теста ВЫКЛ
+const QUIET_ENABLED = false
 const QUIET_START = 0
 const QUIET_END = 7
 const DAILY_LIMIT = 40
-const MIN_DELAY_SEC = 10    // для теста — быстро
+const MIN_DELAY_SEC = 10
 const MAX_DELAY_SEC = 40
-const SKIP_CHANCE = 0       // случайный пропуск: на время теста 0
+const SKIP_CHANCE = 0
+const MAX_MSG_AGE_MIN = 5
 
 const PHRASES = {
   1: ['Привет! Как дела?', 'Что нового?', 'Чем занимаешься?', 'Ты как?', 'Ага, понял)', 'Расскажи ещё', 'Ясно)', 'Давно не общались'],
@@ -28,7 +29,7 @@ const PAIRS = { 1: 2, 2: 1, 3: 4, 4: 3 }
 
 const accounts = {}
 for (const id of [1, 2, 3, 4]) {
-  accounts[id] = { id, sock: null, qr: null, pairCode: null, status: 'запуск...', number: null, counter: 0, lastReset: Date.now(), events: [] }
+  accounts[id] = { id, sock: null, qr: null, pairCode: null, status: 'запуск...', number: null, counter: 0, lastReset: Date.now(), events: [], partnerJid: null }
 }
 
 function logEvent(a, text) {
@@ -101,22 +102,50 @@ async function startAccount(id) {
   sock.ev.on('messages.upsert', async ({ messages }) => {
     for (const msg of messages) {
       try {
-        if (!msg.message) continue
-        if (msg.key.fromMe) continue
-        const from = msg.key.remoteJid
-        const fromNum = from.split('@')[0]
-        logEvent(a, `входящее от ${fromNum}`)
+        if (!msg.message || msg.key.fromMe) continue
 
-        if (!from.endsWith('@s.whatsapp.net')) { logEvent(a, 'пропуск: не личный чат'); continue }
+        const from = msg.key.remoteJid
+        const alt = msg.key.remoteJidAlt || ''
+
+        const ts = Number(msg.messageTimestamp || 0) * 1000
+        if (ts && Date.now() - ts > MAX_MSG_AGE_MIN * 60 * 1000) {
+          logEvent(a, 'старое сообщение — пропускаю')
+          continue
+        }
+
+        const personal = from.endsWith('@s.whatsapp.net') || from.endsWith('@lid')
+        if (!personal) { logEvent(a, `пропуск: не личный чат (${from})`); continue }
+
+        logEvent(a, `входящее от ${from.split('@')[0]}`)
 
         const partner = accounts[PAIRS[id]]
-        if (!partner?.number) { logEvent(a, `пропуск: у партнёра (acc${PAIRS[id]}) нет номера`); continue }
-        if (!from.startsWith(partner.number)) { logEvent(a, `пропуск: отправитель не партнёр (жду ${partner.number})`); continue }
+        if (!partner?.number) {
+          logEvent(a, `пропуск: партнёр acc${PAIRS[id]} не подключён`)
+          continue
+        }
+
+        // определяем номер, если возможно
+        let senderNum = null
+        if (from.endsWith('@s.whatsapp.net')) senderNum = from.split('@')[0]
+        else if (alt.endsWith('@s.whatsapp.net')) senderNum = alt.split('@')[0]
+
+        // ЗАПОМИНАЕМ собеседника по его JID (работает с любым форматом)
+        if (!a.partnerJid) {
+          if (senderNum && !senderNum.startsWith(partner.number)) {
+            logEvent(a, `пропуск: ${senderNum} не партнёр`)
+            continue
+          }
+          a.partnerJid = from
+          logEvent(a, `запомнил собеседника: ${from.split('@')[0]}`)
+        } else if (from !== a.partnerJid) {
+          logEvent(a, 'пропуск: пишет не партнёр')
+          continue
+        }
 
         checkReset(a)
         if (a.counter >= DAILY_LIMIT) { logEvent(a, 'пропуск: дневной лимит'); continue }
         if (isQuietHours()) { logEvent(a, 'пропуск: тихие часы'); continue }
-        if (Math.random() < SKIP_CHANCE) { logEvent(a, 'пропуск: случайно (как человек)'); continue }
+        if (Math.random() < SKIP_CHANCE) { logEvent(a, 'пропуск: случайно'); continue }
 
         a.counter++
         const delay = (MIN_DELAY_SEC + Math.random() * (MAX_DELAY_SEC - MIN_DELAY_SEC)) * 1000
