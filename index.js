@@ -225,9 +225,13 @@ function wipeSession(id) {
 
 // ============ НЕЙРОСЕТЬ (Groq) ============
 async function generateAIDialog() {
-  if (!GROQ_KEY) return null
+  if (!GROQ_KEY) {
+    console.log('AI: ключ НЕ установлен')
+    return null
+  }
   try {
     const topic = AI_DIALOGS[randomInt(0, AI_DIALOGS.length - 1)]
+    console.log('AI: генерирую диалог на тему:', topic)
     const resp = await fetch('https://api.groq.com/openai/v1/chat/completions', {
       method: 'POST',
       headers: {
@@ -243,12 +247,25 @@ async function generateAIDialog() {
         }]
       })
     })
+    console.log('AI: ответ Groq, статус', resp.status)
     const data = await resp.json()
+    if (data.error) {
+      console.log('AI: ошибка Groq:', JSON.stringify(data.error).slice(0, 200))
+      return null
+    }
     const text = data.choices?.[0]?.message?.content || ''
+    console.log('AI: сырой ответ (первые 150 симв.):', text.slice(0, 150))
     const jsonMatch = text.match(/\[[\s\S]*\]/)
-    if (!jsonMatch) return null
+    if (!jsonMatch) {
+      console.log('AI: в ответе нет JSON-массива')
+      return null
+    }
     const arr = JSON.parse(jsonMatch[0])
-    if (!Array.isArray(arr) || arr.length < 4) return null
+    if (!Array.isArray(arr) || arr.length < 4) {
+      console.log('AI: массив слишком короткий:', arr.length)
+      return null
+    }
+    console.log('AI: диалог сгенерирован ✅')
     return arr.map(s => String(s).slice(0, 200))
   } catch (e) {
     console.log('AI-генерация не удалась:', e.message)
