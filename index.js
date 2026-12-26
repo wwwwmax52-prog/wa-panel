@@ -3,175 +3,111 @@ import QRCode from 'qrcode'
 import pino from 'pino'
 import makeWASocket, {
   useMultiFileAuthState,
-  DisconnectReason,
   fetchLatestBaileysVersion
 } from '@whiskeysockets/baileys'
 
 // ============ НАСТРОЙКИ ============
 const ACCOUNT_IDS = [1, 2, 3, 4]
 const HUB_ID = 1
-const PARTNER_IDS = [2, 3, 4]
-
-const QUIET_ENABLED = false   // на время теста; потом верни true
+const QUIET_ENABLED = false
 const QUIET_START = 23
 const QUIET_END = 7
 const DAILY_LIMIT = 100
-const CHAT_INTERVAL_MIN = 30
-const JITTER_MIN = 7
 const MINI_DELAY_MIN = 15
 const MINI_DELAY_MAX = 75
 const SEED_WINDOW_SEC = 120
+const COOLDOWN_MIN_MS = 30000
+const COOLDOWN_MAX_MS = 120000
+const NOADDR_PENALTY_MS = 5 * 60000
 // ==================================
 
 const MINI_DIALOGS = [
-  [
-    'Привет! Ты матч вчера смотрел?',
-    'Привет) Да, только конец успел. Красивый гол был в конце',
-    'Это точно! Я чуть с дивана не упал)',
-    'Ха-ха, представил. Ладно, рад поболтать, на работу побежал',
-    'Давай, удачи!'
-  ],
-  [
-    'Слушай, а ты плов готовить умеешь?',
-    'Более-менее) А что, хочешь рецепт?',
-    'Да, хочется нормальный сделать, а не как обычно',
-    'Секрет — хорошая морковь и не жалеть зиры. Скину рецепт вечером',
-    'О, буду ждать, спасибо!'
-  ],
-  [
-    'Йо! На дачу на выходных собираешься?',
-    'Привет! Да, надо грядки глянуть, всю неделю дождь был',
-    'У нас тоже всё мокрое. Прогноз обещает солнце в субботу',
-    'Отлично, тогда поеду. Теплицу хочу доделать наконец',
-    'Удачи! Я вот забор чинить буду, если что — зови помогу',
-    'Договорились!'
-  ],
-  [
-    'Привет! Ты на машине сегодня ездишь? Как дороги?',
-    'Привет. Ездил, всё нормально, только утром было скользко',
-    'Понял, спасибо. Я позже выезжаю, посмотрю что там',
-    'Аккуратнее на мосту, там яму так и не заасфальтировали',
-    'Спасибо за предупреждение!'
-  ],
-  [
-    'Ты сериал тот новый начал смотреть?',
-    'Нет ещё, а стоит?',
-    'Мне зашёл, первые серии затягивают. Осторожно, залипнешь)',
-    'Ха, тогда на выходниках начну. Давно ничего нормального не было',
-    'Ну потом обсудим, мне интересно мнение'
-  ],
-  [
-    'Привет! Как неделя вообще, не завалили на работе?',
-    'Привет. Пока держусь, но пятница будет жаркая',
-    'Держись! Мне бы твоё спокойствие)',
-    'Ха-ха, это только с виду спокойствие. Ладно, побежал',
-    'Удачи, до связи!'
-  ],
-  [
-    'Слушай, а что там с нашими на выходных, есть идеи?',
-    'Привет) Думал просто в парк сходить, погода вроде хорошая будет',
-    'Мне подходит. С утра или после обеда?',
-    'Давай после обеда, утром дела есть',
-    'Договорились, созвонимся в пятницу',
-    'Окей!'
-  ],
-  [
-    'Йо, помнишь, как мы в прошлом году на рыбалку выбирались?',
-    'Ха, конечно! Ты же тогда телефон чуть не утопил',
-    'Не напоминай)) Это была волна, я ни при чём',
-    'Конечно-конечно) Надо повторить этим летом',
-    'Однозначно! Возьму waterproof чехол теперь',
-    'Вот это правильный подход))'
-  ]
+  ['Привет! Ты матч вчера смотрел?','Привет) Да, только конец успел. Красивый гол был в конце','Это точно! Я чуть с дивана не упал)','Ха-ха, представил. Ладно, рад поболтать, на работу побежал','Давай, удачи!'],
+  ['Слушай, а ты плов готовить умеешь?','Более-менее) А что, хочешь рецепт?','Да, хочется нормальный сделать, а не как обычно','Секрет — хорошая морковь и не жалеть зиры. Скину рецепт вечером','О, буду ждать, спасибо!'],
+  ['Йо! На дачу на выходных собираешься?','Привет! Да, надо грядки глянуть, всю неделю дождь был','У нас тоже всё мокрое. Прогноз обещает солнце в субботу','Отлично, тогда поеду. Теплицу хочу доделать наконец','Удачи! Я вот забор чинить буду, если что — зови помогу','Договорились!'],
+  ['Привет! Ты на машине сегодня ездишь? Как дороги?','Привет. Ездил, всё нормально, только утром было скользко','Понял, спасибо. Я позже выезжаю, посмотрю что там','Аккуратнее на мосту, там яму так и не заасфальтировали','Спасибо за предупреждение!'],
+  ['Ты сериал тот новый начал смотреть?','Нет ещё, а стоит?','Мне зашёл, первые серии затягивают. Осторожно, залипнешь)','Ха, тогда на выходных начну. Давно ничего нормального не было','Ну потом обсудим, мне интересно мнение'],
+  ['Привет! Как неделя вообще, не завалили на работе?','Привет. Пока держусь, но пятница будет жаркая','Держись! Мне бы твоё спокойствие)','Ха-ха, это только с виду спокойствие. Ладно, побежал','Удачи, до связи!'],
+  ['Слушай, а что там с нашими на выходных, есть идеи?','Привет) Думал просто в парк сходить, погода вроде хорошая будет','Мне подходит. С утра или после обеда?','Давай после обеда, утром дела есть','Договорились, созвонимся в пятницу','Окей!'],
+  ['Йо, помнишь, как мы в прошлом году на рыбалку выбирались?','Ха, конечно! Ты же тогда телефон чуть не утопил','Не напоминай)) Это была волна, я ни при чём','Конечно-конечно) Надо повторить этим летом','Однозначно! Возьму waterproof чехол теперь','Вот это правильный подход))']
 ]
 
+// ============ СОСТОЯНИЕ ============
 const accounts = {}
 for (const id of ACCOUNT_IDS) {
-  accounts[id] = { id, sock: null, qr: null, pairCode: null, status: 'запуск...', number: null, counter: 0, lastReset: Date.now(), events: [] }
+  accounts[id] = {
+    id,
+    sock: null,
+    qr: null,
+    pairCode: null,
+    status: 'запуск...',
+    number: null,
+    counter: 0,
+    lastReset: Date.now(),
+    events: [],
+    busy: false,
+    pairId: null,
+    waitingSince: Date.now(),
+    cooldownUntil: 0,
+    lastPair: null
+  }
 }
 
-const hub = { running: false, partner: null, dialog: null, step: 0, nextChatAt: null }
-const addr = {}                          // номер телефона -> рабочий адрес
-const seed = { partner: null, until: 0 } // режим знакомства
-let lastPartnerId = null
+const pairs = new Map()
+let pairCounter = 1
+const addr = {}
+const seed = { partner: null, until: 0 }
 
+// ============ ХЕЛПЕРЫ ============
 function logEvent(a, text) {
+  if (!a) return
   const time = new Date().toLocaleTimeString('ru-RU', { timeZone: 'Europe/Moscow' })
   a.events.unshift(`[${time}] ${text}`)
   a.events = a.events.slice(0, 6)
   console.log(`ACC${a.id}: ${text}`)
 }
-
 function mskHour() {
   return +new Date().toLocaleString('ru-RU', { timeZone: 'Europe/Moscow', hour: 'numeric', hour12: false })
 }
-
 function isQuietHours() {
   if (!QUIET_ENABLED) return false
   const h = mskHour()
   return h >= QUIET_START || h < QUIET_END
 }
-
 function fmtMSK(ts) {
   return new Date(ts).toLocaleTimeString('ru-RU', { timeZone: 'Europe/Moscow', hour: '2-digit', minute: '2-digit' })
 }
-
 function checkReset(a) {
   if (Date.now() - a.lastReset > 24 * 3600 * 1000) {
     a.counter = 0
     a.lastReset = Date.now()
   }
 }
-
 function randomInt(min, max) {
   return min + Math.floor(Math.random() * (max - min + 1))
 }
-
 function ownerOf(jid) {
   return Object.keys(addr).find(ph => addr[ph] === jid)
 }
-
 function learnAddress(phone, jid, whoId) {
   if (!phone || !jid || !jid.includes('@')) return
   const owner = ownerOf(jid)
-  if (owner && owner !== phone) return   // адрес уже принадлежит другому
+  if (owner && owner !== phone) return
   if (addr[phone] === jid) return
   addr[phone] = jid
   logEvent(accounts[whoId], `📌 адрес ${phone} запомнен`)
 }
-
-function seedComplete() {
-  if (!seed.partner) return
-  const P = accounts[seed.partner]
-  const H = accounts[HUB_ID]
-  if (P?.number && H?.number && addr[P.number] && addr[H.number]) {
-    logEvent(H, `✅ знакомство с аккаунтом ${seed.partner} завершено`)
-    seed.partner = null
-  }
-}
-
-function nextPartner() {
-  const connected = PARTNER_IDS.filter(id => accounts[id]?.number)
-  if (!connected.length) return null
-  let pool = connected.filter(id => id !== lastPartnerId)
-  if (!pool.length) pool = connected
-  const id = pool[randomInt(0, pool.length - 1)]
-  lastPartnerId = id
-  return id
-}
-
 function pickDialog() {
   return MINI_DIALOGS[randomInt(0, MINI_DIALOGS.length - 1)]
 }
-
 function candidatesFor(targetAcc) {
   const list = []
   if (addr[targetAcc.number]) list.push(addr[targetAcc.number])
   list.push(`${targetAcc.number}@s.whatsapp.net`)
   return [...new Set(list)]
 }
-
 async function trySend(speaker, targetAcc, text) {
+  if (!speaker?.sock) return null
   for (const jid of candidatesFor(targetAcc)) {
     try {
       await speaker.sock.sendPresenceUpdate('composing', jid)
@@ -185,92 +121,113 @@ async function trySend(speaker, targetAcc, text) {
   return null
 }
 
-function startChat(partnerId) {
-  const a = accounts[HUB_ID]
-  const b = accounts[partnerId]
-  if (!a.sock || !a.number || !b?.sock || !b.number) {
-    logEvent(a, 'не могу начать: аккаунты не подключены')
-    hub.nextChatAt = Date.now() + 60000
-    return
+// ============ ПАРЫ / ОЧЕРЕДЬ ============
+function getFreeAccounts() {
+  const now = Date.now()
+  return ACCOUNT_IDS
+    .map(id => accounts[id])
+    .filter(a => a.number && a.sock && !a.busy && now >= (a.cooldownUntil || 0))
+    .sort((a, b) => (a.waitingSince || 0) - (b.waitingSince || 0))
+}
+
+function tryAutoPair() {
+  if (isQuietHours()) return
+  const free = getFreeAccounts()
+  while (free.length >= 2) {
+    const a = free.shift()
+    let bIdx = free.findIndex(x => a.lastPair !== x.id)
+    if (bIdx === -1) bIdx = 0
+    const b = free.splice(bIdx, 1)[0]
+    startPair(a.id, b.id)
   }
-  hub.running = true
-  hub.partner = partnerId
-  hub.dialog = pickDialog()
-  hub.step = 0
-  logEvent(a, `▶ разговор с аккаунтом ${partnerId} (${hub.dialog.length} реплик)`)
-  scheduleStep(randomInt(5, 20))
 }
 
-function stopChat() {
-  hub.running = false
-  hub.dialog = null
-  logEvent(accounts[HUB_ID], '⏹ остановлено')
+function startPair(aId, bId) {
+  const a = accounts[aId], b = accounts[bId]
+  if (!a || !b || a.busy || b.busy) return null
+  if (!a.sock || !b.sock || !a.number || !b.number) return null
+  const pairId = pairCounter++
+  const dialog = pickDialog()
+  const pair = { id: pairId, aId, bId, dialog, step: 0, running: true }
+  pairs.set(pairId, pair)
+  a.busy = true; a.pairId = pairId
+  b.busy = true; b.pairId = pairId
+  a.lastPair = bId
+  b.lastPair = aId
+  logEvent(a, `▶ пара с акк ${bId} (id=${pairId}, ${dialog.length} реплик)`)
+  logEvent(b, `▶ пара с акк ${aId} (id=${pairId})`)
+  scheduleStep(pairId, randomInt(5, 20))
+  return pairId
 }
 
-function scheduleStep(delaySec) {
-  if (!hub.running) return
-  setTimeout(() => sendStep(), delaySec * 1000)
+function stopPair(pairId, reason) {
+  const pair = pairs.get(pairId)
+  if (!pair) return
+  pairs.delete(pairId)
+  const a = accounts[pair.aId], b = accounts[pair.bId]
+  const extra = reason === 'нет адреса' ? NOADDR_PENALTY_MS : 0
+  const now = Date.now()
+  for (const acc of [a, b]) {
+    if (!acc) continue
+    acc.busy = false
+    acc.pairId = null
+    acc.waitingSince = now
+    acc.cooldownUntil = now + randomInt(COOLDOWN_MIN_MS, COOLDOWN_MAX_MS) + extra
+    const wait = acc.cooldownUntil - now
+    if (wait > 100) setTimeout(() => tryAutoPair(), wait + 200)
+  }
+  if (a) logEvent(a, `⏹ пара с ${pair.bId} (${reason || 'завершено'})`)
 }
 
-async function sendStep() {
-  if (!hub.running || !hub.dialog) return
+function scheduleStep(pairId, delaySec) {
+  const pair = pairs.get(pairId)
+  if (!pair || !pair.running) return
+  setTimeout(() => sendStep(pairId), delaySec * 1000)
+}
 
-  const a = accounts[HUB_ID]
-  const b = accounts[hub.partner]
-
+async function sendStep(pairId) {
+  const pair = pairs.get(pairId)
+  if (!pair || !pair.running) return
+  const a = accounts[pair.aId], b = accounts[pair.bId]
   if (!a.sock || !b?.sock) {
     logEvent(a, 'пауза: кто-то не в сети')
-    scheduleStep(120)
+    scheduleStep(pairId, 120)
     return
   }
-
   if (isQuietHours()) {
-    logEvent(a, 'тихие часы — спим до утра')
-    hub.running = false
-    hub.nextChatAt = Date.now() + 600000
+    stopPair(pairId, 'тихие часы')
     return
   }
-
   checkReset(a); checkReset(b)
   if (a.counter >= DAILY_LIMIT || b.counter >= DAILY_LIMIT) {
-    logEvent(a, 'дневной лимит — до завтра')
-    hub.running = false
-    hub.nextChatAt = Date.now() + 3600000
+    stopPair(pairId, 'дневной лимит')
     return
   }
-
-  const text = hub.dialog[hub.step]
-  const speaker = (hub.step % 2 === 0) ? a : b
-  const listener = (hub.step % 2 === 0) ? b : a
-
+  const text = pair.dialog[pair.step]
+  const speaker = (pair.step % 2 === 0) ? a : b
+  const listener = (pair.step % 2 === 0) ? b : a
   const usedJid = await trySend(speaker, listener, text)
   if (!usedJid) {
-    logEvent(speaker, `❌ адрес аккаунта ${listener.id} неизвестен — нажми «Знакомство» на панели`)
-    hub.running = false
-    hub.nextChatAt = Date.now() + 5 * 60000
+    logEvent(speaker, `❌ адрес акк ${listener.id} неизвестен — нужно «Знакомство» в панели`)
+    stopPair(pairId, 'нет адреса')
     return
   }
   if (!addr[listener.number]) addr[listener.number] = usedJid
-
   speaker.counter++
-  logEvent(speaker, `реплика ${hub.step + 1}/${hub.dialog.length}: «${text.slice(0, 30)}…»`)
-
-  hub.step++
-  if (hub.step >= hub.dialog.length) {
-    logEvent(a, `🏁 разговор с аккаунтом ${hub.partner} завершён`)
-    hub.running = false
-    hub.nextChatAt = Date.now() + (CHAT_INTERVAL_MIN + randomInt(-JITTER_MIN, JITTER_MIN)) * 60000
-    logEvent(a, `следующий разговор в ${fmtMSK(hub.nextChatAt)} МСК`)
+  logEvent(speaker, `↗ ${listener.id}: «${text.slice(0, 30)}…»`)
+  pair.step++
+  if (pair.step >= pair.dialog.length) {
+    stopPair(pairId, 'завершён')
     return
   }
-  scheduleStep(randomInt(MINI_DELAY_MIN, MINI_DELAY_MAX))
+  scheduleStep(pairId, randomInt(MINI_DELAY_MIN, MINI_DELAY_MAX))
 }
 
+// ============ ЗАПУСК АККАУНТОВ ============
 async function startAccount(id) {
   const a = accounts[id]
   const { state, saveCreds } = await useMultiFileAuthState(`./auth_${id}`)
   const { version } = await fetchLatestBaileysVersion()
-
   const sock = makeWASocket({
     version,
     auth: state,
@@ -279,9 +236,7 @@ async function startAccount(id) {
     browser: ['Windows', 'Chrome', '120.0.0']
   })
   a.sock = sock
-
   sock.ev.on('creds.update', saveCreds)
-
   sock.ev.on('connection.update', async (upd) => {
     const { connection, lastDisconnect, qr } = upd
     if (qr) {
@@ -294,21 +249,17 @@ async function startAccount(id) {
       a.status = 'Подключён ✅'
       a.qr = null
       a.number = sock.user.id.split(':')[0]
+      a.waitingSince = Date.now()
       logEvent(a, `подключён, номер ${a.number}`)
-      if (id === HUB_ID && !hub.running) {
-        hub.nextChatAt = Date.now() + 60000
-        logEvent(a, `первый разговор через минуту, дальше каждые ~${CHAT_INTERVAL_MIN} мин`)
-      }
+      setTimeout(() => tryAutoPair(), 5000)
     }
     if (connection === 'close') {
       const code = lastDisconnect?.error?.output?.statusCode
       a.status = 'Отключён'
+      if (a.pairId) stopPair(a.pairId, 'аккаунт отключён')
       logEvent(a, `соединение закрыто, код ${code}`)
-      if (code !== 401) {
-        setTimeout(() => startAccount(id), 5000)
-      } else {
-        a.status = 'Вышел — нужен новый QR'
-      }
+      if (code !== 401) setTimeout(() => startAccount(id), 5000)
+      else a.status = 'Вышел — нужен новый QR'
     }
   })
 
@@ -316,20 +267,18 @@ async function startAccount(id) {
     for (const msg of messages) {
       const rjid = msg.key.remoteJid || ''
       const alt = msg.key.remoteJidAlt || ''
-
-      // автообучение, если WhatsApp сам показал связку
       if (rjid.endsWith('@lid') && alt.endsWith('@s.whatsapp.net')) learnAddress(alt.split('@')[0], rjid, a.id)
       if (rjid.endsWith('@s.whatsapp.net') && alt.endsWith('@lid')) learnAddress(rjid.split('@')[0], alt, a.id)
-
-      // режим знакомства: ловим сообщения между центром и партнёром в любую сторону
       if (seed.partner && Date.now() < seed.until) {
         const P = accounts[seed.partner]
         const H = accounts[HUB_ID]
         if (a.id === HUB_ID && P?.number) learnAddress(P.number, rjid, HUB_ID)
         if (a.id === seed.partner && H?.number) learnAddress(H.number, rjid, a.id)
-        seedComplete()
+        if (P?.number && H?.number && addr[P.number] && addr[H.number]) {
+          logEvent(H, `✅ знакомство с акк ${seed.partner} завершено`)
+          seed.partner = null
+        }
       }
-
       if (!msg.message || msg.key.fromMe) continue
       const ts = Number(msg.messageTimestamp || 0) * 1000
       if (ts && Date.now() - ts > 5 * 60 * 1000) continue
@@ -338,54 +287,74 @@ async function startAccount(id) {
   })
 }
 
-// ---------- ВЕБ-ПАНЕЛЬ ----------
+// ============ ВЕБ-ПАНЕЛЬ ============
 const app = express()
 app.use(express.urlencoded({ extended: true }))
 
-function hubControls() {
-  let status
-  if (hub.running) {
-    status = `▶ идёт разговор с аккаунтом ${hub.partner}: реплика ${hub.step + 1}/${hub.dialog.length}`
-  } else if (hub.nextChatAt) {
-    status = `⏳ следующий разговор в ${fmtMSK(hub.nextChatAt)} МСК`
-  } else {
-    status = '⏳ жду подключение аккаунтов'
+function activePairsHTML() {
+  if (pairs.size === 0) return `<p class="wait">Нет активных пар</p>`
+  let html = ''
+  for (const p of pairs.values()) {
+    html += `<div class="pair-row">
+      <span class="ok">🔄 Пара #${p.id}: Акк ${p.aId} ↔ Акк ${p.bId}</span>
+      <span class="wait">реплика ${p.step + 1}/${p.dialog.length}</span>
+    </div>`
   }
-  const hubAcc = accounts[HUB_ID]
-  const hubSt = hubAcc?.number
-    ? (addr[hubAcc.number] ? '<span class="ok">✅</span>' : '<span class="wait">❌</span>')
-    : '<span class="wait">—</span>'
-  const rows = PARTNER_IDS.map(p => {
+  return html
+}
+
+function queueHTML() {
+  const free = getFreeAccounts()
+  if (!free.length) return `<p class="wait">Очередь пуста</p>`
+  const now = Date.now()
+  return free.map(a => {
+    const cd = a.cooldownUntil && now < a.cooldownUntil
+      ? ` (отдых до ${fmtMSK(a.cooldownUntil)})`
+      : ` (ждёт с ${fmtMSK(a.waitingSince)})`
+    return `<div>Акк ${a.id}${cd}</div>`
+  }).join('')
+}
+
+function seedControls() {
+  const rows = ACCOUNT_IDS.filter(id => id !== HUB_ID).map(p => {
     const acc = accounts[p]
     let st
     if (!acc?.number) st = '<span class="wait">не подключён</span>'
     else if (addr[acc.number]) st = '<span class="ok">✅ адрес известен</span>'
     else st = '<span class="wait">❌ адрес неизвестен</span>'
-    const btn = (acc?.number && !addr[acc.number])
-      ? `<form method="post" action="/seed/${p}"><button>🔗 Знакомство с аккаунтом ${p}</button></form>`
+    const btn = acc?.number
+      ? `<form method="post" action="/seed/${p}" style="display:inline"><button style="width:auto;padding:4px 10px">${addr[acc.number] ? '🔄' : '🔗'} Знакомство</button></form>`
       : ''
     const hint = (seed.partner === p)
-      ? `<p class="wait">⏱ Отправь сейчас с телефона ЛЮБОЕ сообщение между аккаунтом ${p} и аккаунтом 1 (в любую сторону). 2 минуты</p>`
+      ? `<p class="wait">⏱ Отправь сейчас сообщение между акк ${p} и акк ${HUB_ID} (в любую сторону). До ${SEED_WINDOW_SEC} сек</p>`
       : ''
-    return `<div class="seed"><span>Аккаунт ${p}: ${st}</span>${btn}${hint}</div>`
+    return `<div class="seed"><span>Акк ${p}: ${st}</span> ${btn}${hint}</div>`
   }).join('')
-  return `<div class="pair">
-    <b>Центр: Аккаунт ${HUB_ID} (адрес центра: ${hubSt})</b>
-    <p class="${hub.running ? 'ok' : 'wait'}">${status}</p>
-    <p style="color:#8ab4f8">Режим: разговор каждые ~${CHAT_INTERVAL_MIN} мин, собеседники по очереди. Тихие часы: ${QUIET_ENABLED ? QUIET_START + ':00–' + QUIET_END + ':00' : 'выключены'}</p>
-    ${rows}
-    <form method="post" action="/chat/start"><button>▶ Начать разговор сейчас</button></form>
-    <form method="post" action="/chat/stop"><button class="red">⏹ Остановить</button></form>
+  return `<div class="pair"><b>🔗 Знакомство (адреса)</b>${rows}
+    <p style="color:#8ab4f8;font-size:12px">После знакомства со всеми — любая пара сможет общаться.</p>
   </div>`
 }
 
 function card(a) {
   let inner = `<h3>Аккаунт ${a.id} ${a.id === HUB_ID ? '<small style="color:#25D366">(центр)</small>' : ''}</h3>
   <p class="${a.status.includes('✅') ? 'ok' : 'wait'}">${a.status}</p>`
-  if (a.number) inner += `<p>📞 ${a.number} · реплик сегодня: ${a.counter}/${DAILY_LIMIT}</p>`
+  if (a.number) {
+    let state
+    if (a.busy && a.pairId && pairs.has(a.pairId)) {
+      const pair = pairs.get(a.pairId)
+      const partnerId = pair.aId === a.id ? pair.bId : pair.aId
+      state = `<span class="ok">🔄 в паре с акк ${partnerId} (реплика ${pair.step + 1}/${pair.dialog.length})</span>`
+    } else if (a.cooldownUntil && Date.now() < a.cooldownUntil) {
+      state = `<span class="wait">💤 отдых до ${fmtMSK(a.cooldownUntil)}</span>`
+    } else {
+      state = `<span class="wait">⏳ свободен (ждёт с ${fmtMSK(a.waitingSince)})</span>`
+    }
+    inner += `<p>📞 ${a.number} · реплик: ${a.counter}/${DAILY_LIMIT}</p>`
+    inner += `<p>${state}</p>`
+  }
   if (a.qr) inner += `<img src="${a.qr}" alt="QR">`
   if (a.pairCode) inner += `<p>Код для связи:</p><p class="code">${a.pairCode}</p>`
-  inner += `<form method="post" action="/pair/${a.id}">
+  inner += `<form method="post" action="/account/${a.id}/pair">
     <input name="phone" placeholder="Номер, напр. 79001234567">
     <button>Получить код вместо QR</button>
   </form>`
@@ -400,8 +369,8 @@ app.get('/', (req, res) => {
 <meta http-equiv="refresh" content="5"><title>WA Панель</title>
 <style>
 body{font-family:sans-serif;background:#111;color:#eee;margin:0;padding:16px}
-.controls{margin-bottom:14px}
-.pair{background:#232838;border-radius:12px;padding:14px}
+.pair{background:#232838;border-radius:12px;padding:14px;margin-bottom:14px}
+.pair-row{display:flex;gap:12px;align-items:center;margin:4px 0;padding:4px 0;border-bottom:1px solid #333}
 .seed{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:6px 0}
 .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:12px}
 .card{background:#1e1e1e;border-radius:12px;padding:16px}
@@ -413,14 +382,20 @@ button.red{background:#e74c3c}
 .log{margin-top:10px;background:#111;border-radius:8px;padding:10px;font-size:12px;color:#8ab4f8;word-break:break-all}
 .log div{margin-bottom:4px;border-bottom:1px solid #222;padding-bottom:4px}
 </style></head><body>
-<h2>📱 Панель WhatsApp-ботов</h2>
-<div class="controls">${hubControls()}</div>
+<h2>📱 Панель WhatsApp-ботов (мульти-пары)</h2>
+<div class="pair"><b>🔄 Активные пары</b>${activePairsHTML()}</div>
+<div class="pair"><b>📋 Очередь свободных</b>${queueHTML()}</div>
+${seedControls()}
+<div class="pair">
+  <form method="post" action="/pair/force" style="display:inline"><button style="width:auto;padding:8px 16px">▶ Спаррить сейчас</button></form>
+  <form method="post" action="/pair/stopall" style="display:inline"><button class="red" style="width:auto;padding:8px 16px">⏹ Остановить все</button></form>
+</div>
 <div class="grid">${cards}</div>
 <p style="color:#888">Обновление каждые 5 сек</p>
 </body></html>`)
 })
 
-app.post('/pair/:id', async (req, res) => {
+app.post('/account/:id/pair', async (req, res) => {
   const id = +req.params.id
   const phone = (req.body.phone || '').replace(/\D/g, '')
   const a = accounts[id]
@@ -436,20 +411,18 @@ app.post('/pair/:id', async (req, res) => {
 app.post('/seed/:p', (req, res) => {
   seed.partner = +req.params.p
   seed.until = Date.now() + SEED_WINDOW_SEC * 1000
-  logEvent(accounts[HUB_ID], `режим знакомства: отправь сообщение между аккаунтом ${seed.partner} и аккаунтом 1`)
+  logEvent(accounts[HUB_ID], `режим знакомства с акк ${seed.partner}: отправь сообщение в любую сторону`)
   res.redirect('/')
 })
 
-app.post('/chat/start', (req, res) => {
-  const p = nextPartner()
-  if (p) startChat(p)
-  else logEvent(accounts[HUB_ID], 'нет подключённых собеседников')
+app.post('/pair/force', (req, res) => {
+  for (const id of ACCOUNT_IDS) accounts[id].cooldownUntil = 0
+  tryAutoPair()
   res.redirect('/')
 })
 
-app.post('/chat/stop', (req, res) => {
-  stopChat()
-  hub.nextChatAt = Date.now() + CHAT_INTERVAL_MIN * 60000
+app.post('/pair/stopall', (req, res) => {
+  for (const id of [...pairs.keys()]) stopPair(id, 'вручную')
   res.redirect('/')
 })
 
@@ -460,16 +433,17 @@ for (const id of ACCOUNT_IDS) {
   startAccount(id).catch(e => console.log(`Ошибка запуска acc${id}:`, e.message))
 }
 
-setInterval(() => {
-  if (hub.running) return
-  if (isQuietHours()) return
-  if (!hub.nextChatAt || Date.now() < hub.nextChatAt) return
-  if (!accounts[HUB_ID]?.number) return
-  const p = nextPartner()
-  if (p) {
-    logEvent(accounts[HUB_ID], 'автозапуск разговора')
-    startChat(p)
-  } else {
-    hub.nextChatAt = Date.now() + 60000
-  }
-}, 30000)
+setInterval(() => tryAutoPair(), 30000)
+```
+
+## Как вставить в GitHub
+
+1. Открой `github.com/wwwwmax52-prog/wa-panel` → файл `index.js`.
+2. Нажми **карандаш** (Edit this file).
+3. Кликни внутрь редактора → **Ctrl+A** (выделить всё) → **Delete** (удалить старое).
+4. **Ctrl+V** (вставить новый код).
+5. Внизу — **Commit changes** → сообщение любое → **Commit changes**.
+6. Render → сервис `wa-panel` → **Manual Deploy** → **Deploy latest commit**.
+7. Через 1–2 мин открой панель → пересканируй QR на всех 4 аккаунтах.
+
+Если кнопки **Copy** в твоём интерфейсе не видно — скажи, и я пришлю код **частями** (например, 3 куска по ~200 строк), чтобы копировать было удобнее.
