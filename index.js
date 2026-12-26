@@ -12,7 +12,7 @@ const ACCOUNT_IDS = [1, 2, 3, 4]
 const HUB_ID = 1
 const PARTNER_IDS = [2, 3, 4]
 
-const QUIET_ENABLED = false   // тихие часы ВЫКЛЮЧЕНЫ для теста
+const QUIET_ENABLED = false   // для ночного теста; потом вернуть true
 const QUIET_START = 23
 const QUIET_END = 7
 const DAILY_LIMIT = 100
@@ -89,14 +89,10 @@ for (const id of ACCOUNT_IDS) {
   accounts[id] = { id, sock: null, qr: null, pairCode: null, status: 'запуск...', number: null, counter: 0, lastReset: Date.now(), events: [] }
 }
 
-const hub = {
-  running: false,
-  partner: null,
-  dialog: null,
-  step: 0,
-  nextChatAt: null,
-  bag: []
-}
+const hub = { running: false, partner: null, dialog: null, step: 0, nextChatAt: null, bag: [] }
+
+// карта внутренних адресов: "кто видит:номер собеседника" -> LID
+const lidMap = {}
 
 function logEvent(a, text) {
   const time = new Date().toLocaleTimeString('ru-RU', { timeZone: 'Europe/Moscow' })
@@ -149,6 +145,23 @@ function nextPartner() {
 
 function pickDialog() {
   return MINI_DIALOGS[randomInt(0, MINI_DIALOGS.length - 1)]
+}
+
+function resolveJid(fromAcc, targetAcc) {
+  const known = lidMap[`${fromAcc.id}:${targetAcc.number}`]
+  return known || `${targetAcc.number}@s.whatsapp.net`
+}
+
+async function trySend(speaker, jid, text) {
+  try {
+    await speaker.sock.sendPresenceUpdate('composing', jid)
+    await new Promise(r => setTimeout(r, 1200 + Math.random() * 1800))
+    await speaker.sock.sendMessage(jid, { text })
+    return true
+  } catch (e) {
+    console.log(`ACC${speaker.id} отправка не удалась (${jid.split('@')[1]}): ${e.message}`)
+    return false
+  }
 }
 
 function startChat(partnerId) {
@@ -209,18 +222,27 @@ async function sendStep() {
   const speaker = (hub.step % 2 === 0) ? a : b
   const listener = (hub.step % 2 === 0) ? b : a
 
-  try {
-    const jid = `${listener.number}@s.whatsapp.net`
-    await speaker.sock.sendPresenceUpdate('composing', jid)
-    await new Promise(r => setTimeout(r, 1200 + Math.random() * 1800))
-    await speaker.sock.sendMessage(jid, { text })
-    speaker.counter++
-    logEvent(speaker, `реплика ${hub.step + 1}/${hub.dialog.length}: «${text.slice(0, 30)}…»`)
-  } catch (e) {
-    logEvent(speaker, 'ошибка отправки: ' + e.message)
-    scheduleStep(60)
+  let jid = resolveJid(speaker, listener)
+  let sent = await trySend(speaker, jid, text)
+
+  if (!sent) {
+    const alt = jid.endsWith('@lid')
+      ? `${listener.number}@s.whatsapp.net`
+      : lidMap[`${speaker.id}:${listener.number}`]
+    if (alt && alt !== jid) {
+      jid = alt
+      sent = await trySend(speaker, jid, text)
+    }
+  }
+
+  if (!sent) {
+    logEvent(speaker, `❌ не знаю адрес аккаунта ${listener.id} — отправь вручную сообщение между аккаунтами ${speaker.id} и ${listener.id}`)
+    scheduleStep(180)
     return
   }
+
+  speaker.counter++
+  logEvent(speaker, `реплика ${hub.step + 1}/${hub.dialog.length}: «${text.slice(0, 30)}…»`)
 
   hub.step++
   if (hub.step >= hub.dialog.length) {
@@ -281,10 +303,21 @@ async function startAccount(id) {
 
   sock.ev.on('messages.upsert', async ({ messages }) => {
     for (const msg of messages) {
+      // запоминаем внутренние адреса (LID) из любых сообщений, включая свои
+      const rjid = msg.key.remoteJid || ''
+      const alt = msg.key.remoteJidAlt || ''
+      if (rjid.endsWith('@lid') && alt.endsWith('@s.whatsapp.net')) {
+        const pn = alt.split('@')[0]
+        const key = `${a.id}:${pn}`
+        if (!lidMap[key]) {
+          lidMap[key] = rjid
+          logEvent(a, `📌 запомнил адрес для ${pn}`)
+        }
+      }
       if (!msg.message || msg.key.fromMe) continue
       const ts = Number(msg.messageTimestamp || 0) * 1000
       if (ts && Date.now() - ts > 5 * 60 * 1000) continue
-      logEvent(a, `входящее от ${msg.key.remoteJid.split('@')[0]}`)
+      logEvent(a, `входящее от ${rjid.split('@')[0]}`)
     }
   })
 }
@@ -292,6 +325,14 @@ async function startAccount(id) {
 // ---------- ВЕБ-ПАНЕЛЬ ----------
 const app = express()
 app.use(express.urlencoded({ extended: true }))
+
+function seedStatus() {
+  return PARTNER_IDS.map(p => {
+    const acc = accounts[p]
+    if (!acc?.number) return `акк.${p}: —`
+    return `акк.${p}: ${lidMap[`${HUB_ID}:${acc.number}`] ? '✅' : '❌'}`
+  }).join(' · ')
+}
 
 function hubControls() {
   let status
@@ -302,10 +343,12 @@ function hubControls() {
   } else {
     status = '⏳ жду подключение аккаунтов'
   }
+  const needSeed = PARTNER_IDS.some(p => accounts[p]?.number && !lidMap[`${HUB_ID}:${accounts[p].number}`])
   return `<div class="pair">
     <b>Центр: Аккаунт ${HUB_ID} → общается с ${PARTNER_IDS.join(', ')}</b>
     <p class="${hub.running ? 'ok' : 'wait'}">${status}</p>
-    <p style="color:#8ab4f8">Режим: новый разговор каждые ~${CHAT_INTERVAL_MIN} мин, собеседники по очереди. Тихие часы: ${QUIET_ENABLED ? QUIET_START + ':00–' + QUIET_END + ':00' : 'выключены'}</p>
+    <p style="color:#8ab4f8">Адреса собеседников: ${seedStatus()}</p>
+    ${needSeed ? '<p class="wait">❗ Для «знакомства» аккаунтов отправь вручную с телефона по одному сообщению: с аккаунта 1 → аккаунтам 2, 3 и 4</p>' : ''}
     <form method="post" action="/chat/start"><button>▶ Начать разговор сейчас</button></form>
     <form method="post" action="/chat/stop"><button class="red">⏹ Остановить</button></form>
   </div>`
