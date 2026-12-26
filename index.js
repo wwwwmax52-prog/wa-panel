@@ -4,8 +4,7 @@ import QRCode from 'qrcode'
 import pino from 'pino'
 import makeWASocket, {
   useMultiFileAuthState,
-  fetchLatestBaileysVersion,
-  DisconnectReason
+  fetchLatestBaileysVersion
 } from '@whiskeysockets/baileys'
 
 // ============ НАСТРОЙКИ ============
@@ -51,7 +50,8 @@ for (const id of ACCOUNT_IDS) {
     pairId: null,
     waitingSince: Date.now(),
     cooldownUntil: 0,
-    lastPair: null
+    lastPair: null,
+    lastMsgAt: 0
   }
 }
 
@@ -61,17 +61,6 @@ const addr = {}
 const seed = { partner: null, until: 0 }
 
 // ============ ХЕЛПЕРЫ ============
-function escapeHTML(str) {
-  if (!str) return ''
-  return String(str).replace(/[&<>'"]/g, tag => ({
-    '&': '&amp;',
-    '<': '&lt;',
-    '>': '&gt;',
-    "'": '&#39;',
-    '"': '&quot;'
-  }[tag] || tag))
-}
-
 function logEvent(a, text) {
   if (!a) return
   const time = new Date().toLocaleTimeString('ru-RU', { timeZone: 'Europe/Moscow' })
@@ -79,36 +68,35 @@ function logEvent(a, text) {
   a.events = a.events.slice(0, 6)
   console.log(`ACC${a.id}: ${text}`)
 }
-
 function mskHour() {
   return +new Date().toLocaleString('ru-RU', { timeZone: 'Europe/Moscow', hour: 'numeric', hour12: false })
 }
-
 function isQuietHours() {
   if (!QUIET_ENABLED) return false
   const h = mskHour()
   return h >= QUIET_START || h < QUIET_END
 }
-
 function fmtMSK(ts) {
   return new Date(ts).toLocaleTimeString('ru-RU', { timeZone: 'Europe/Moscow', hour: '2-digit', minute: '2-digit' })
 }
-
+function agoText(ts) {
+  const sec = Math.round((Date.now() - ts) / 1000)
+  if (sec < 60) return `${sec} сек`
+  if (sec < 3600) return `${Math.round(sec / 60)} мин`
+  return `${Math.round(sec / 3600)} ч`
+}
 function checkReset(a) {
   if (Date.now() - a.lastReset > 24 * 3600 * 1000) {
     a.counter = 0
     a.lastReset = Date.now()
   }
 }
-
 function randomInt(min, max) {
   return min + Math.floor(Math.random() * (max - min + 1))
 }
-
 function ownerOf(jid) {
   return Object.keys(addr).find(ph => addr[ph] === jid)
 }
-
 function learnAddress(phone, jid, whoId) {
   if (!phone || !jid || !jid.includes('@')) return
   const owner = ownerOf(jid)
@@ -117,18 +105,15 @@ function learnAddress(phone, jid, whoId) {
   addr[phone] = jid
   logEvent(accounts[whoId], `📌 адрес ${phone} запомнен`)
 }
-
 function pickDialog() {
   return MINI_DIALOGS[randomInt(0, MINI_DIALOGS.length - 1)]
 }
-
 function candidatesFor(targetAcc) {
   const list = []
   if (addr[targetAcc.number]) list.push(addr[targetAcc.number])
   list.push(`${targetAcc.number}@s.whatsapp.net`)
   return [...new Set(list)]
 }
-
 async function trySend(speaker, targetAcc, text) {
   if (!speaker?.sock) return null
   for (const jid of candidatesFor(targetAcc)) {
@@ -136,6 +121,7 @@ async function trySend(speaker, targetAcc, text) {
       await speaker.sock.sendPresenceUpdate('composing', jid)
       await new Promise(r => setTimeout(r, 1200 + Math.random() * 1800))
       await speaker.sock.sendMessage(jid, { text })
+      speaker.lastMsgAt = Date.now()
       return jid
     } catch (e) {
       console.log(`ACC${speaker.id}: попытка на ${jid.split('@')[1]} не удалась: ${e.message}`)
@@ -143,18 +129,8 @@ async function trySend(speaker, targetAcc, text) {
   }
   return null
 }
-
 function wipeSession(id) {
-  try {
-    const a = accounts[id]
-    if (a?.sock) {
-      try { a.sock.ws?.close() } catch {}
-      try { a.sock.end(undefined) } catch {}
-    }
-    fs.rmSync(`./auth_${id}`, { recursive: true, force: true })
-  } catch (e) {
-    console.error(`ACC${id}: ошибка при удалении сессии: ${e.message}`)
-  }
+  try { fs.rmSync(`./auth_${id}`, { recursive: true, force: true }) } catch (e) {}
 }
 
 // ============ ПАРЫ / ОЧЕРЕДЬ ============
@@ -184,7 +160,7 @@ function startPair(aId, bId) {
   if (!a.sock || !b.sock || !a.number || !b.number) return null
   const pairId = pairCounter++
   const dialog = pickDialog()
-  const pair = { id: pairId, aId, bId, dialog, step: 0, running: true, timer: null }
+  const pair = { id: pairId, aId, bId, dialog, step: 0, running: true }
   pairs.set(pairId, pair)
   a.busy = true; a.pairId = pairId
   b.busy = true; b.pairId = pairId
@@ -199,8 +175,6 @@ function startPair(aId, bId) {
 function stopPair(pairId, reason) {
   const pair = pairs.get(pairId)
   if (!pair) return
-  if (pair.timer) clearTimeout(pair.timer)
-  pair.running = false
   pairs.delete(pairId)
   const a = accounts[pair.aId], b = accounts[pair.bId]
   const extra = reason === 'нет адреса' ? NOADDR_PENALTY_MS : 0
@@ -220,8 +194,7 @@ function stopPair(pairId, reason) {
 function scheduleStep(pairId, delaySec) {
   const pair = pairs.get(pairId)
   if (!pair || !pair.running) return
-  if (pair.timer) clearTimeout(pair.timer)
-  pair.timer = setTimeout(() => sendStep(pairId), delaySec * 1000)
+  setTimeout(() => sendStep(pairId), delaySec * 1000)
 }
 
 async function sendStep(pairId) {
@@ -293,17 +266,14 @@ async function startAccount(id) {
       setTimeout(() => tryAutoPair(), 5000)
     }
     if (connection === 'close') {
-      const statusCode = lastDisconnect?.error?.output?.statusCode
+      const code = lastDisconnect?.error?.output?.statusCode
       a.status = 'Отключён'
       if (a.pairId) stopPair(a.pairId, 'аккаунт отключён')
-      logEvent(a, `соединение закрыто, код: ${statusCode ?? 'неизвестен'}`)
-
-      const isLoggedOut = statusCode === DisconnectReason.loggedOut
-      if (!isLoggedOut) {
-        // Временный разрыв сети — авто-реконнект
+      logEvent(a, `соединение закрыто, код ${code}`)
+      if (code !== 401) {
         setTimeout(() => startAccount(id), 5000)
       } else {
-        // Аккаунт вышел — сбрасываем сессию и отдаем новый QR
+        // аккаунт вышел — стираем сессию и сразу выдаём новый QR
         a.status = 'Вышел — создаю новый QR...'
         logEvent(a, 'сброс старой сессии, будет новый QR')
         a.number = null
@@ -317,6 +287,7 @@ async function startAccount(id) {
     for (const msg of messages) {
       const rjid = msg.key.remoteJid || ''
       const alt = msg.key.remoteJidAlt || ''
+      if (msg.message) a.lastMsgAt = Date.now()
       if (rjid.endsWith('@lid') && alt.endsWith('@s.whatsapp.net')) learnAddress(alt.split('@')[0], rjid, a.id)
       if (rjid.endsWith('@s.whatsapp.net') && alt.endsWith('@lid')) learnAddress(rjid.split('@')[0], alt, a.id)
       if (seed.partner && Date.now() < seed.until) {
@@ -387,7 +358,7 @@ function seedControls() {
 
 function card(a) {
   let inner = `<h3>Аккаунт ${a.id} ${a.id === HUB_ID ? '<small style="color:#25D366">(центр)</small>' : ''}</h3>
-  <p class="${a.status.includes('✅') ? 'ok' : 'wait'}">${escapeHTML(a.status)}</p>`
+  <p class="${a.status.includes('✅') ? 'ok' : 'wait'}">${a.status}</p>`
   if (a.number) {
     let state
     if (a.busy && a.pairId && pairs.has(a.pairId)) {
@@ -399,17 +370,20 @@ function card(a) {
     } else {
       state = `<span class="wait">⏳ свободен (ждёт с ${fmtMSK(a.waitingSince)})</span>`
     }
-    inner += `<p>📞 ${escapeHTML(a.number)} · реплик: ${a.counter}/${DAILY_LIMIT}</p>`
+    inner += `<p>📞 ${a.number} · реплик: ${a.counter}/${DAILY_LIMIT}</p>`
+    if (a.lastMsgAt) {
+      inner += `<p>💬 последнее сообщение: ${agoText(a.lastMsgAt)} назад</p>`
+    }
     inner += `<p>${state}</p>`
   }
   if (a.qr) inner += `<img src="${a.qr}" alt="QR">`
-  if (a.pairCode) inner += `<p>Код для связи:</p><p class="code">${escapeHTML(a.pairCode)}</p>`
+  if (a.pairCode) inner += `<p>Код для связи:</p><p class="code">${a.pairCode}</p>`
   inner += `<form method="post" action="/account/${a.id}/pair">
     <input name="phone" placeholder="Номер, напр. 79001234567">
     <button>Получить код вместо QR</button>
   </form>`
   inner += `<form method="post" action="/account/${a.id}/reset"><button class="red">🔑 Новый QR (сброс сессии)</button></form>`
-  inner += `<div class="log">${a.events.map(e => `<div>${escapeHTML(e)}</div>`).join('') || '<div>событий пока нет</div>'}</div>`
+  inner += `<div class="log">${a.events.map(e => `<div>${e}</div>`).join('') || '<div>событий пока нет</div>'}</div>`
   return `<div class="card">${inner}</div>`
 }
 
