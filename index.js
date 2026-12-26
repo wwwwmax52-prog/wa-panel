@@ -498,4 +498,3 @@ for (const id of ACCOUNT_IDS) {
 }
 
 setInterval(() => tryAutoPair(), 30000)
-```
