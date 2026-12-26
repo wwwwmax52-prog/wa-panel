@@ -1,15 +1,17 @@
+import fs from 'fs'
 import express from 'express'
 import QRCode from 'qrcode'
 import pino from 'pino'
 import makeWASocket, {
   useMultiFileAuthState,
-  fetchLatestBaileysVersion
+  fetchLatestBaileysVersion,
+  DisconnectReason
 } from '@whiskeysockets/baileys'
 
 // ============ НАСТРОЙКИ ============
 const ACCOUNT_IDS = [1, 2, 3, 4]
 const HUB_ID = 1
-const QUIET_ENABLED = false
+const QUIET_ENABLED = false   // верни true, когда закончим тесты
 const QUIET_START = 23
 const QUIET_END = 7
 const DAILY_LIMIT = 100
@@ -22,14 +24,14 @@ const NOADDR_PENALTY_MS = 5 * 60000
 // ==================================
 
 const MINI_DIALOGS = [
-  ['Привет! Ты матч вчера смотрел?','Привет) Да, только конец успел. Красивый гол был в конце','Это точно! Я чуть с дивана не упал)','Ха-ха, представил. Ладно, рад поболтать, на работу побежал','Давай, удачи!'],
-  ['Слушай, а ты плов готовить умеешь?','Более-менее) А что, хочешь рецепт?','Да, хочется нормальный сделать, а не как обычно','Секрет — хорошая морковь и не жалеть зиры. Скину рецепт вечером','О, буду ждать, спасибо!'],
-  ['Йо! На дачу на выходных собираешься?','Привет! Да, надо грядки глянуть, всю неделю дождь был','У нас тоже всё мокрое. Прогноз обещает солнце в субботу','Отлично, тогда поеду. Теплицу хочу доделать наконец','Удачи! Я вот забор чинить буду, если что — зови помогу','Договорились!'],
-  ['Привет! Ты на машине сегодня ездишь? Как дороги?','Привет. Ездил, всё нормально, только утром было скользко','Понял, спасибо. Я позже выезжаю, посмотрю что там','Аккуратнее на мосту, там яму так и не заасфальтировали','Спасибо за предупреждение!'],
-  ['Ты сериал тот новый начал смотреть?','Нет ещё, а стоит?','Мне зашёл, первые серии затягивают. Осторожно, залипнешь)','Ха, тогда на выходных начну. Давно ничего нормального не было','Ну потом обсудим, мне интересно мнение'],
-  ['Привет! Как неделя вообще, не завалили на работе?','Привет. Пока держусь, но пятница будет жаркая','Держись! Мне бы твоё спокойствие)','Ха-ха, это только с виду спокойствие. Ладно, побежал','Удачи, до связи!'],
-  ['Слушай, а что там с нашими на выходных, есть идеи?','Привет) Думал просто в парк сходить, погода вроде хорошая будет','Мне подходит. С утра или после обеда?','Давай после обеда, утром дела есть','Договорились, созвонимся в пятницу','Окей!'],
-  ['Йо, помнишь, как мы в прошлом году на рыбалку выбирались?','Ха, конечно! Ты же тогда телефон чуть не утопил','Не напоминай)) Это была волна, я ни при чём','Конечно-конечно) Надо повторить этим летом','Однозначно! Возьму waterproof чехол теперь','Вот это правильный подход))']
+  ['Привет! Ты матч вчера смотрел?', 'Привет) Да, только конец успел. Красивый гол был в конце', 'Это точно! Я чуть с дивана не упал)', 'Ха-ха, представил. Ладно, рад поболтать, на работу побежал', 'Давай, удачи!'],
+  ['Слушай, а ты плов готовить умеешь?', 'Более-менее) А что, хочешь рецепт?', 'Да, хочется нормальный сделать, а не как обычно', 'Секрет — хорошая морковь и не жалеть зиры. Скину рецепт вечером', 'О, буду ждать, спасибо!'],
+  ['Йо! На дачу на выходных собираешься?', 'Привет! Да, надо грядки глянуть, всю неделю дождь был', 'У нас тоже всё мокрое. Прогноз обещает солнце в субботу', 'Отлично, тогда поеду. Теплицу хочу доделать наконец', 'Удачи! Я вот забор чинить буду, если что — зови помогу', 'Договорились!'],
+  ['Привет! Ты на машине сегодня ездишь? Как дороги?', 'Привет. Ездил, всё нормально, только утром было скользко', 'Понял, спасибо. Я позже выезжаю, посмотрю что там', 'Аккуратнее на мосту, там яму так и не заасфальтировали', 'Спасибо за предупреждение!'],
+  ['Ты сериал тот новый начал смотреть?', 'Нет ещё, а стоит?', 'Мне зашёл, первые серии затягивают. Осторожно, залипнешь)', 'Ха, тогда на выходных начну. Давно ничего нормального не было', 'Ну потом обсудим, мне интересно мнение'],
+  ['Привет! Как неделя вообще, не завалили на работе?', 'Привет. Пока держусь, но пятница будет жаркая', 'Держись! Мне бы твоё спокойствие)', 'Ха-ха, это только с виду спокойствие. Ладно, побежал', 'Удачи, до связи!'],
+  ['Слушай, а что там с нашими на выходных, есть идеи?', 'Привет) Думал просто в парк сходить, погода вроде хорошая будет', 'Мне подходит. С утра или после обеда?', 'Давай после обеда, утром дела есть', 'Договорились, созвонимся в пятницу', 'Окей!'],
+  ['Йо, помнишь, как мы в прошлом году на рыбалку выбирались?', 'Ха, конечно! Ты же тогда телефон чуть не утопил', 'Не напоминай)) Это была волна, я ни при чём', 'Конечно-конечно) Надо повторить этим летом', 'Однозначно! Возьму waterproof чехол теперь', 'Вот это правильный подход))']
 ]
 
 // ============ СОСТОЯНИЕ ============
@@ -59,6 +61,17 @@ const addr = {}
 const seed = { partner: null, until: 0 }
 
 // ============ ХЕЛПЕРЫ ============
+function escapeHTML(str) {
+  if (!str) return ''
+  return String(str).replace(/[&<>'"]/g, tag => ({
+    '&': '&amp;',
+    '<': '&lt;',
+    '>': '&gt;',
+    "'": '&#39;',
+    '"': '&quot;'
+  }[tag] || tag))
+}
+
 function logEvent(a, text) {
   if (!a) return
   const time = new Date().toLocaleTimeString('ru-RU', { timeZone: 'Europe/Moscow' })
@@ -66,29 +79,36 @@ function logEvent(a, text) {
   a.events = a.events.slice(0, 6)
   console.log(`ACC${a.id}: ${text}`)
 }
+
 function mskHour() {
   return +new Date().toLocaleString('ru-RU', { timeZone: 'Europe/Moscow', hour: 'numeric', hour12: false })
 }
+
 function isQuietHours() {
   if (!QUIET_ENABLED) return false
   const h = mskHour()
   return h >= QUIET_START || h < QUIET_END
 }
+
 function fmtMSK(ts) {
   return new Date(ts).toLocaleTimeString('ru-RU', { timeZone: 'Europe/Moscow', hour: '2-digit', minute: '2-digit' })
 }
+
 function checkReset(a) {
   if (Date.now() - a.lastReset > 24 * 3600 * 1000) {
     a.counter = 0
     a.lastReset = Date.now()
   }
 }
+
 function randomInt(min, max) {
   return min + Math.floor(Math.random() * (max - min + 1))
 }
+
 function ownerOf(jid) {
   return Object.keys(addr).find(ph => addr[ph] === jid)
 }
+
 function learnAddress(phone, jid, whoId) {
   if (!phone || !jid || !jid.includes('@')) return
   const owner = ownerOf(jid)
@@ -97,15 +117,18 @@ function learnAddress(phone, jid, whoId) {
   addr[phone] = jid
   logEvent(accounts[whoId], `📌 адрес ${phone} запомнен`)
 }
+
 function pickDialog() {
   return MINI_DIALOGS[randomInt(0, MINI_DIALOGS.length - 1)]
 }
+
 function candidatesFor(targetAcc) {
   const list = []
   if (addr[targetAcc.number]) list.push(addr[targetAcc.number])
   list.push(`${targetAcc.number}@s.whatsapp.net`)
   return [...new Set(list)]
 }
+
 async function trySend(speaker, targetAcc, text) {
   if (!speaker?.sock) return null
   for (const jid of candidatesFor(targetAcc)) {
@@ -119,6 +142,19 @@ async function trySend(speaker, targetAcc, text) {
     }
   }
   return null
+}
+
+function wipeSession(id) {
+  try {
+    const a = accounts[id]
+    if (a?.sock) {
+      try { a.sock.ws?.close() } catch {}
+      try { a.sock.end(undefined) } catch {}
+    }
+    fs.rmSync(`./auth_${id}`, { recursive: true, force: true })
+  } catch (e) {
+    console.error(`ACC${id}: ошибка при удалении сессии: ${e.message}`)
+  }
 }
 
 // ============ ПАРЫ / ОЧЕРЕДЬ ============
@@ -148,7 +184,7 @@ function startPair(aId, bId) {
   if (!a.sock || !b.sock || !a.number || !b.number) return null
   const pairId = pairCounter++
   const dialog = pickDialog()
-  const pair = { id: pairId, aId, bId, dialog, step: 0, running: true }
+  const pair = { id: pairId, aId, bId, dialog, step: 0, running: true, timer: null }
   pairs.set(pairId, pair)
   a.busy = true; a.pairId = pairId
   b.busy = true; b.pairId = pairId
@@ -163,6 +199,8 @@ function startPair(aId, bId) {
 function stopPair(pairId, reason) {
   const pair = pairs.get(pairId)
   if (!pair) return
+  if (pair.timer) clearTimeout(pair.timer)
+  pair.running = false
   pairs.delete(pairId)
   const a = accounts[pair.aId], b = accounts[pair.bId]
   const extra = reason === 'нет адреса' ? NOADDR_PENALTY_MS : 0
@@ -182,7 +220,8 @@ function stopPair(pairId, reason) {
 function scheduleStep(pairId, delaySec) {
   const pair = pairs.get(pairId)
   if (!pair || !pair.running) return
-  setTimeout(() => sendStep(pairId), delaySec * 1000)
+  if (pair.timer) clearTimeout(pair.timer)
+  pair.timer = setTimeout(() => sendStep(pairId), delaySec * 1000)
 }
 
 async function sendStep(pairId) {
@@ -254,12 +293,23 @@ async function startAccount(id) {
       setTimeout(() => tryAutoPair(), 5000)
     }
     if (connection === 'close') {
-      const code = lastDisconnect?.error?.output?.statusCode
+      const statusCode = lastDisconnect?.error?.output?.statusCode
       a.status = 'Отключён'
       if (a.pairId) stopPair(a.pairId, 'аккаунт отключён')
-      logEvent(a, `соединение закрыто, код ${code}`)
-      if (code !== 401) setTimeout(() => startAccount(id), 5000)
-      else a.status = 'Вышел — нужен новый QR'
+      logEvent(a, `соединение закрыто, код: ${statusCode ?? 'неизвестен'}`)
+
+      const isLoggedOut = statusCode === DisconnectReason.loggedOut
+      if (!isLoggedOut) {
+        // Временный разрыв сети — авто-реконнект
+        setTimeout(() => startAccount(id), 5000)
+      } else {
+        // Аккаунт вышел — сбрасываем сессию и отдаем новый QR
+        a.status = 'Вышел — создаю новый QR...'
+        logEvent(a, 'сброс старой сессии, будет новый QR')
+        a.number = null
+        wipeSession(id)
+        setTimeout(() => startAccount(id), 3000)
+      }
     }
   })
 
@@ -331,13 +381,13 @@ function seedControls() {
     return `<div class="seed"><span>Акк ${p}: ${st}</span> ${btn}${hint}</div>`
   }).join('')
   return `<div class="pair"><b>🔗 Знакомство (адреса)</b>${rows}
-    <p style="color:#8ab4f8;font-size:12px">После знакомства со всеми — любая пара сможет общаться.</p>
+    <p style="color:#8ab4f8;font-size:12px">После знакомства — любая пара сможет общаться.</p>
   </div>`
 }
 
 function card(a) {
   let inner = `<h3>Аккаунт ${a.id} ${a.id === HUB_ID ? '<small style="color:#25D366">(центр)</small>' : ''}</h3>
-  <p class="${a.status.includes('✅') ? 'ok' : 'wait'}">${a.status}</p>`
+  <p class="${a.status.includes('✅') ? 'ok' : 'wait'}">${escapeHTML(a.status)}</p>`
   if (a.number) {
     let state
     if (a.busy && a.pairId && pairs.has(a.pairId)) {
@@ -349,16 +399,17 @@ function card(a) {
     } else {
       state = `<span class="wait">⏳ свободен (ждёт с ${fmtMSK(a.waitingSince)})</span>`
     }
-    inner += `<p>📞 ${a.number} · реплик: ${a.counter}/${DAILY_LIMIT}</p>`
+    inner += `<p>📞 ${escapeHTML(a.number)} · реплик: ${a.counter}/${DAILY_LIMIT}</p>`
     inner += `<p>${state}</p>`
   }
   if (a.qr) inner += `<img src="${a.qr}" alt="QR">`
-  if (a.pairCode) inner += `<p>Код для связи:</p><p class="code">${a.pairCode}</p>`
+  if (a.pairCode) inner += `<p>Код для связи:</p><p class="code">${escapeHTML(a.pairCode)}</p>`
   inner += `<form method="post" action="/account/${a.id}/pair">
     <input name="phone" placeholder="Номер, напр. 79001234567">
     <button>Получить код вместо QR</button>
   </form>`
-  inner += `<div class="log">${a.events.map(e => `<div>${e}</div>`).join('') || '<div>событий пока нет</div>'}</div>`
+  inner += `<form method="post" action="/account/${a.id}/reset"><button class="red">🔑 Новый QR (сброс сессии)</button></form>`
+  inner += `<div class="log">${a.events.map(e => `<div>${escapeHTML(e)}</div>`).join('') || '<div>событий пока нет</div>'}</div>`
   return `<div class="card">${inner}</div>`
 }
 
@@ -408,6 +459,19 @@ app.post('/account/:id/pair', async (req, res) => {
   res.redirect('/')
 })
 
+app.post('/account/:id/reset', (req, res) => {
+  const id = +req.params.id
+  const a = accounts[id]
+  if (a.pairId) stopPair(a.pairId, 'сброс вручную')
+  try { a.sock?.end(undefined) } catch (e) {}
+  wipeSession(id)
+  a.number = null
+  a.qr = null
+  logEvent(a, '🔑 сброс сессии — генерирую новый QR')
+  setTimeout(() => startAccount(id), 2000)
+  res.redirect('/')
+})
+
 app.post('/seed/:p', (req, res) => {
   seed.partner = +req.params.p
   seed.until = Date.now() + SEED_WINDOW_SEC * 1000
@@ -434,3 +498,4 @@ for (const id of ACCOUNT_IDS) {
 }
 
 setInterval(() => tryAutoPair(), 30000)
+```
