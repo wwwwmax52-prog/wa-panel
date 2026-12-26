@@ -8,98 +8,94 @@ import makeWASocket, {
 } from '@whiskeysockets/baileys'
 
 // ============ НАСТРОЙКИ ============
-const QUIET_ENABLED = true
+const ACCOUNT_IDS = [1, 2, 3, 4]
+const HUB_ID = 1
+const PARTNER_IDS = [2, 3, 4]
 
-const DAILY_LIMIT = 40
-const MIN_DELAY_SEC = 20
-const MAX_DELAY_SEC = 150
-const PAUSE_BETWEEN_DIALOGS_MIN = 120
-const PAUSE_BETWEEN_DIALOGS_MAX = 360
-const QUIET_ENABLED = false
-const DIALOGS = [
+const QUIET_ENABLED = false   // тихие часы ВЫКЛЮЧЕНЫ для теста
+const QUIET_START = 23
+const QUIET_END = 7
+const DAILY_LIMIT = 100
+const CHAT_INTERVAL_MIN = 30
+const JITTER_MIN = 7
+const MINI_DELAY_MIN = 15
+const MINI_DELAY_MAX = 75
+// ==================================
+
+const MINI_DIALOGS = [
   [
-    'Привет! Давно не виделись, как ты?',
-    'Привет! Нормально, работаю много. А ты как?',
-    'Тоже закрутился. Слушай, ты в зал ещё ходишь?',
-    'Да, стараюсь раза три в неделю. Правда иногда ленюсь)',
-    'Красавчик. Я вот бросил, надо возвращаться',
-    'Давай вместе сходим на следующей неделе?',
-    'Договорились! Напиши в среду, созвонимся',
-    'Окей. Кстати, ты новый фильм видел, который все обсуждают?',
-    'Нет ещё, всё некогда. Стоит смотреть?',
-    'Мне понравился, но на любителя. Музыка там отличная',
-    'Тогда на выходных гляну. Семья как?',
-    'Всё хорошо, дети растут. Старший в школу пошёл в этом году',
-    'Ого, время летит! Передавай привет всем',
-    'Обязательно. Ладно, побежал на работу, был рад пообщаться',
-    'И ты давай, до связи!'
+    'Привет! Ты матч вчера смотрел?',
+    'Привет) Да, только конец успел. Красивый гол был в конце',
+    'Это точно! Я чуть с дивана не упал)',
+    'Ха-ха, представил. Ладно, рад поболтать, на работу побежал',
+    'Давай, удачи!'
   ],
   [
-    'Йо! Ты чего вчера не был онлайн?',
-    'Привет) Телефон разряжался, зарядку забыл на работе',
-    'Бывает) Я тебе писал по поводу субботы',
-    'А, точно! Так что там? Гуляем?',
-    'Думал на шашлыки выбраться, прогноз солнечный',
-    'О, отличная идея! Куда поедем, на старое место?',
-    'Да, туда, где в прошлый раз были. Только пораньше надо выехать',
-    'Договорились, часов в 9?',
-    'Да, в 9 норм. Возьми мангал, я продукты соберу',
-    'Забрал. И воду не забудь, в прошлый раз жара была',
-    'Учту) Созвонимся в пятницу вечером',
-    'Давай, буду ждать. Как работа вообще?',
-    'Шумиха одна, премию обещали, но пока тишина',
-    'Надеюсь, дадут. Ладно, рад был, пока!',
-    'Пока-пока!'
+    'Слушай, а ты плов готовить умеешь?',
+    'Более-менее) А что, хочешь рецепт?',
+    'Да, хочется нормальный сделать, а не как обычно',
+    'Секрет — хорошая морковь и не жалеть зиры. Скину рецепт вечером',
+    'О, буду ждать, спасибо!'
   ],
   [
-    'Привет! Помнишь, ты советовал того подрядчика?',
-    'Привет. Да, помню. Что, доделал ремонт?',
-    'Почти, плитку положили. Работа нормальная, но дороже вышло',
-    'Зато качество. Я своему так же говорю)',
-    'Согласен. Теперь хочу кухню заказать, не знаешь где?',
-    'Мне коллега делал в фирме у дома, скину контакты вечером',
-    'О, буду очень благодарен!',
-    'Не за что. Ты как вообще, не болеешь больше?',
-    'Нет, всё прошло, спасибо. Я на спорте теперь постоянно',
-    'Правильно, надо здоровье беречь. Мне тоже пора',
-    'Давай вместе начнём, у меня абонемент есть',
-    'Хорошая мысль! С понедельника?',
-    'С понедельника так с понедельника)',
-    'Вот и договорились. Ладно, до вечера!',
-    'До вечера!'
+    'Йо! На дачу на выходных собираешься?',
+    'Привет! Да, надо грядки глянуть, всю неделю дождь был',
+    'У нас тоже всё мокрое. Прогноз обещает солнце в субботу',
+    'Отлично, тогда поеду. Теплицу хочу доделать наконец',
+    'Удачи! Я вот забор чинить буду, если что — зови помогу',
+    'Договорились!'
   ],
   [
-    'Здарова! Слушай, ты же в фотографиях разбираешься?',
-    'Привет) Ну, немного, а что нужно?',
-    'Хочу себе камеру простую, для семьи. Что посоветуешь?',
-    'Бюджет какой? Для старта много денег не надо',
-    'Ну тысяч пятьдесят максимум',
-    'Тогда смотри китовый комплект, для дома самое то',
-    'А в телефоне же вроде тоже неплохо снимает?',
-    'Телефон — это телефон. Камера даст совсем другое качество',
-    'Логично) Съезжу в магазин на выходных, гляну вживую',
-    'Правильно, в руках подержи обязательно',
-    'Спасибо за совет, выручил! Как сам-то?',
-    'Всё отлично, в отпуск скоро, планирую поездку',
-    'О, куда собрался?',
-    'Пока выбираю между морем и горами. Подскажешь что-то?',
-    'Однозначно море! Отдохнёшь и телом и душой',
-    'Пожалуй, ты прав. Ну, спасибо, поболтаем ещё!',
-    'Конечно, всегда рад! До связи!'
+    'Привет! Ты на машине сегодня ездишь? Как дороги?',
+    'Привет. Ездил, всё нормально, только утром было скользко',
+    'Понял, спасибо. Я позже выезжаю, посмотрю что там',
+    'Аккуратнее на мосту, там яму так и не заасфальтировали',
+    'Спасибо за предупреждение!'
+  ],
+  [
+    'Ты сериал тот новый начал смотреть?',
+    'Нет ещё, а стоит?',
+    'Мне зашёл, первые серии затягивают. Осторожно, залипнешь)',
+    'Ха, тогда на выходниках начну. Давно ничего нормального не было',
+    'Ну потом обсудим, мне интересно мнение'
+  ],
+  [
+    'Привет! Как неделя вообще, не завалили на работе?',
+    'Привет. Пока держусь, но пятница будет жаркая',
+    'Держись! Мне бы твоё спокойствие)',
+    'Ха-ха, это только с виду спокойствие. Ладно, побежал',
+    'Удачи, до связи!'
+  ],
+  [
+    'Слушай, а что там с нашими на выходных, есть идеи?',
+    'Привет) Думал просто в парк сходить, погода вроде хорошая будет',
+    'Мне подходит. С утра или после обеда?',
+    'Давай после обеда, утром дела есть',
+    'Договорились, созвонимся в пятницу',
+    'Окей!'
+  ],
+  [
+    'Йо, помнишь, как мы в прошлом году на рыбалку выбирались?',
+    'Ха, конечно! Ты же тогда телефон чуть не утопил',
+    'Не напоминай)) Это была волна, я ни при чём',
+    'Конечно-конечно) Надо повторить этим летом',
+    'Однозначно! Возьму waterproof чехол теперь',
+    'Вот это правильный подход))'
   ]
 ]
 
-const PAIRS = { 1: 2, 2: 1, 3: 4, 4: 3 }
-// ===================================
-
 const accounts = {}
-for (const id of [1, 2, 3, 4]) {
+for (const id of ACCOUNT_IDS) {
   accounts[id] = { id, sock: null, qr: null, pairCode: null, status: 'запуск...', number: null, counter: 0, lastReset: Date.now(), events: [] }
 }
 
-const pairState = {
-  1: { running: false, dialog: null, step: 0, nextAt: null, lastDialogIdx: -1, restartTimer: null },
-  3: { running: false, dialog: null, step: 0, nextAt: null, lastDialogIdx: -1, restartTimer: null }
+const hub = {
+  running: false,
+  partner: null,
+  dialog: null,
+  step: 0,
+  nextChatAt: null,
+  bag: []
 }
 
 function logEvent(a, text) {
@@ -119,6 +115,10 @@ function isQuietHours() {
   return h >= QUIET_START || h < QUIET_END
 }
 
+function fmtMSK(ts) {
+  return new Date(ts).toLocaleTimeString('ru-RU', { timeZone: 'Europe/Moscow', hour: '2-digit', minute: '2-digit' })
+}
+
 function checkReset(a) {
   if (Date.now() - a.lastReset > 24 * 3600 * 1000) {
     a.counter = 0
@@ -130,101 +130,107 @@ function randomInt(min, max) {
   return min + Math.floor(Math.random() * (max - min + 1))
 }
 
-function pickDialog(ps) {
-  let idx = randomInt(0, DIALOGS.length - 1)
-  if (idx === ps.lastDialogIdx) idx = (idx + 1) % DIALOGS.length
-  ps.lastDialogIdx = idx
-  return DIALOGS[idx]
+function shuffle(arr) {
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1))
+    ;[arr[i], arr[j]] = [arr[j], arr[i]]
+  }
+  return arr
 }
 
-async function startDialog(leadId) {
-  const ps = pairState[leadId]
-  const a = accounts[leadId]
-  const b = accounts[PAIRS[leadId]]
-  if (!a.sock || !b.sock || !a.number || !b.number) {
-    logEvent(a, 'не могу начать: пара подключена не полностью')
+function nextPartner() {
+  if (hub.bag.length === 0) hub.bag = shuffle([...PARTNER_IDS])
+  while (hub.bag.length) {
+    const id = hub.bag.pop()
+    if (accounts[id]?.number) return id
+  }
+  return null
+}
+
+function pickDialog() {
+  return MINI_DIALOGS[randomInt(0, MINI_DIALOGS.length - 1)]
+}
+
+function startChat(partnerId) {
+  const a = accounts[HUB_ID]
+  const b = accounts[partnerId]
+  if (!a.sock || !a.number || !b?.sock || !b.number) {
+    logEvent(a, 'не могу начать: аккаунты не подключены')
+    hub.nextChatAt = Date.now() + 60000
     return
   }
-  ps.running = true
-  ps.dialog = pickDialog(ps)
-  ps.step = 0
-  logEvent(a, `▶ диалог начат (${ps.dialog.length} реплик)`)
-  scheduleNext(leadId, randomInt(10, 30))
+  hub.running = true
+  hub.partner = partnerId
+  hub.dialog = pickDialog()
+  hub.step = 0
+  logEvent(a, `▶ разговор с аккаунтом ${partnerId} (${hub.dialog.length} реплик)`)
+  scheduleStep(randomInt(5, 20))
 }
 
-function stopDialog(leadId) {
-  const ps = pairState[leadId]
-  ps.running = false
-  ps.dialog = null
-  logEvent(accounts[leadId], '⏹ диалог остановлен')
+function stopChat() {
+  hub.running = false
+  hub.dialog = null
+  logEvent(accounts[HUB_ID], '⏹ остановлено')
 }
 
-function scheduleNext(leadId, delaySec) {
-  const ps = pairState[leadId]
-  if (!ps.running) return
-  ps.nextAt = Date.now() + delaySec * 1000
-  setTimeout(() => sendStep(leadId), delaySec * 1000)
+function scheduleStep(delaySec) {
+  if (!hub.running) return
+  setTimeout(() => sendStep(), delaySec * 1000)
 }
 
-async function sendStep(leadId) {
-  const ps = pairState[leadId]
-  if (!ps.running || !ps.dialog) return
+async function sendStep() {
+  if (!hub.running || !hub.dialog) return
 
-  const a = accounts[leadId]
-  const b = accounts[PAIRS[leadId]]
+  const a = accounts[HUB_ID]
+  const b = accounts[hub.partner]
 
-  if (!a.sock || !b.sock) {
-    logEvent(a, 'пауза: кто-то из пары не в сети')
-    scheduleNext(leadId, 300)
+  if (!a.sock || !b?.sock) {
+    logEvent(a, 'пауза: кто-то не в сети')
+    scheduleStep(120)
     return
   }
 
   if (isQuietHours()) {
-    logEvent(a, 'тихие часы — диалог спит')
-    scheduleNext(leadId, 600)
+    logEvent(a, 'тихие часы — спим до утра')
+    hub.running = false
+    hub.nextChatAt = Date.now() + 600000
     return
   }
 
   checkReset(a); checkReset(b)
   if (a.counter >= DAILY_LIMIT || b.counter >= DAILY_LIMIT) {
-    logEvent(a, 'дневной лимит исчерпан — до завтра')
-    ps.running = false
-    scheduleRestart(leadId)
+    logEvent(a, 'дневной лимит — до завтра')
+    hub.running = false
+    hub.nextChatAt = Date.now() + 3600000
     return
   }
 
-  const text = ps.dialog[ps.step]
-  const speaker = (ps.step % 2 === 0) ? a : b
-  const listener = (ps.step % 2 === 0) ? b : a
+  const text = hub.dialog[hub.step]
+  const speaker = (hub.step % 2 === 0) ? a : b
+  const listener = (hub.step % 2 === 0) ? b : a
 
   try {
     const jid = `${listener.number}@s.whatsapp.net`
     await speaker.sock.sendPresenceUpdate('composing', jid)
-    await new Promise(r => setTimeout(r, 1500 + Math.random() * 2000))
+    await new Promise(r => setTimeout(r, 1200 + Math.random() * 1800))
     await speaker.sock.sendMessage(jid, { text })
     speaker.counter++
-    logEvent(speaker, `реплика ${ps.step + 1}/${ps.dialog.length}: «${text.slice(0, 30)}…»`)
+    logEvent(speaker, `реплика ${hub.step + 1}/${hub.dialog.length}: «${text.slice(0, 30)}…»`)
   } catch (e) {
     logEvent(speaker, 'ошибка отправки: ' + e.message)
-    scheduleNext(leadId, 60)
+    scheduleStep(60)
     return
   }
 
-  ps.step++
-  if (ps.step >= ps.dialog.length) {
-    logEvent(a, '🏁 диалог завершён, пауза до следующего')
-    ps.running = false
-    scheduleRestart(leadId)
+  hub.step++
+  if (hub.step >= hub.dialog.length) {
+    logEvent(a, `🏁 разговор с аккаунтом ${hub.partner} завершён`)
+    hub.running = false
+    hub.nextChatAt = Date.now() + (CHAT_INTERVAL_MIN + randomInt(-JITTER_MIN, JITTER_MIN)) * 60000
+    logEvent(a, `следующий разговор в ${fmtMSK(hub.nextChatAt)} МСК`)
     return
   }
-  scheduleNext(leadId, randomInt(MIN_DELAY_SEC, MAX_DELAY_SEC))
-}
-
-function scheduleRestart(leadId) {
-  const pause = randomInt(PAUSE_BETWEEN_DIALOGS_MIN, PAUSE_BETWEEN_DIALOGS_MAX) * 60
-  setTimeout(() => {
-    if (!pairState[leadId].running) startDialog(leadId)
-  }, pause * 1000)
+  scheduleStep(randomInt(MINI_DELAY_MIN, MINI_DELAY_MAX))
 }
 
 async function startAccount(id) {
@@ -256,6 +262,10 @@ async function startAccount(id) {
       a.qr = null
       a.number = sock.user.id.split(':')[0]
       logEvent(a, `подключён, номер ${a.number}`)
+      if (id === HUB_ID && !hub.running) {
+        hub.nextChatAt = Date.now() + 60000
+        logEvent(a, `первый разговор через минуту, дальше каждые ~${CHAT_INTERVAL_MIN} мин`)
+      }
     }
     if (connection === 'close') {
       const code = lastDisconnect?.error?.output?.statusCode
@@ -283,22 +293,26 @@ async function startAccount(id) {
 const app = express()
 app.use(express.urlencoded({ extended: true }))
 
-function pairControls(leadId) {
-  const ps = pairState[leadId]
-  const label = `Пара ${leadId} ↔ ${PAIRS[leadId]}`
-  const status = ps.running
-    ? `▶ идёт диалог: реплика ${ps.step + 1}/${ps.dialog.length}`
-    : '⏹ диалог не запущен (автостарт в течение минуты)'
+function hubControls() {
+  let status
+  if (hub.running) {
+    status = `▶ идёт разговор с аккаунтом ${hub.partner}: реплика ${hub.step + 1}/${hub.dialog.length}`
+  } else if (hub.nextChatAt) {
+    status = `⏳ следующий разговор в ${fmtMSK(hub.nextChatAt)} МСК`
+  } else {
+    status = '⏳ жду подключение аккаунтов'
+  }
   return `<div class="pair">
-    <b>${label}</b>
-    <p class="${ps.running ? 'ok' : 'wait'}">${status}</p>
-    <form method="post" action="/start/${leadId}"><button>▶ Начать диалог</button></form>
-    <form method="post" action="/stop/${leadId}"><button class="red">⏹ Остановить</button></form>
+    <b>Центр: Аккаунт ${HUB_ID} → общается с ${PARTNER_IDS.join(', ')}</b>
+    <p class="${hub.running ? 'ok' : 'wait'}">${status}</p>
+    <p style="color:#8ab4f8">Режим: новый разговор каждые ~${CHAT_INTERVAL_MIN} мин, собеседники по очереди. Тихие часы: ${QUIET_ENABLED ? QUIET_START + ':00–' + QUIET_END + ':00' : 'выключены'}</p>
+    <form method="post" action="/chat/start"><button>▶ Начать разговор сейчас</button></form>
+    <form method="post" action="/chat/stop"><button class="red">⏹ Остановить</button></form>
   </div>`
 }
 
 function card(a) {
-  let inner = `<h3>Аккаунт ${a.id} <small style="color:#888">(пара: ${PAIRS[a.id]})</small></h3>
+  let inner = `<h3>Аккаунт ${a.id} ${a.id === HUB_ID ? '<small style="color:#25D366">(центр)</small>' : ''}</h3>
   <p class="${a.status.includes('✅') ? 'ok' : 'wait'}">${a.status}</p>`
   if (a.number) inner += `<p>📞 ${a.number} · реплик сегодня: ${a.counter}/${DAILY_LIMIT}</p>`
   if (a.qr) inner += `<img src="${a.qr}" alt="QR">`
@@ -313,13 +327,12 @@ function card(a) {
 
 app.get('/', (req, res) => {
   const cards = Object.values(accounts).map(card).join('')
-  const controls = pairControls(1) + pairControls(3)
   res.send(`<!DOCTYPE html><html lang="ru"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="refresh" content="5"><title>WA Панель</title>
 <style>
 body{font-family:sans-serif;background:#111;color:#eee;margin:0;padding:16px}
-.controls{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:12px;margin-bottom:14px}
+.controls{margin-bottom:14px}
 .pair{background:#232838;border-radius:12px;padding:14px}
 .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:12px}
 .card{background:#1e1e1e;border-radius:12px;padding:16px}
@@ -332,7 +345,7 @@ button.red{background:#e74c3c}
 .log div{margin-bottom:4px;border-bottom:1px solid #222;padding-bottom:4px}
 </style></head><body>
 <h2>📱 Панель WhatsApp-ботов</h2>
-<div class="controls">${controls}</div>
+<div class="controls">${hubControls()}</div>
 <div class="grid">${cards}</div>
 <p style="color:#888">Обновление каждые 5 сек</p>
 </body></html>`)
@@ -351,32 +364,36 @@ app.post('/pair/:id', async (req, res) => {
   res.redirect('/')
 })
 
-app.post('/start/:lead', (req, res) => {
-  stopDialog(+req.params.lead)
-  startDialog(+req.params.lead)
+app.post('/chat/start', (req, res) => {
+  const p = nextPartner()
+  if (p) startChat(p)
+  else logEvent(accounts[HUB_ID], 'нет подключённых собеседников')
   res.redirect('/')
 })
 
-app.post('/stop/:lead', (req, res) => {
-  stopDialog(+req.params.lead)
+app.post('/chat/stop', (req, res) => {
+  stopChat()
+  hub.nextChatAt = Date.now() + CHAT_INTERVAL_MIN * 60000
   res.redirect('/')
 })
 
 const PORT = process.env.PORT || 3000
 app.listen(PORT, () => console.log('Панель запущена на порту ' + PORT))
 
-for (const id of [1, 2, 3, 4]) {
+for (const id of ACCOUNT_IDS) {
   startAccount(id).catch(e => console.log(`Ошибка запуска acc${id}:`, e.message))
 }
 
-// автозапуск диалогов: проверка каждую минуту
 setInterval(() => {
-  for (const leadId of [1, 3]) {
-    const a = accounts[leadId]
-    const b = accounts[PAIRS[leadId]]
-    if (a.number && b.number && !pairState[leadId].running) {
-      logEvent(a, 'автозапуск диалога')
-      startDialog(leadId)
-    }
+  if (hub.running) return
+  if (isQuietHours()) return
+  if (!hub.nextChatAt || Date.now() < hub.nextChatAt) return
+  if (!accounts[HUB_ID]?.number) return
+  const p = nextPartner()
+  if (p) {
+    logEvent(accounts[HUB_ID], 'автозапуск разговора')
+    startChat(p)
+  } else {
+    hub.nextChatAt = Date.now() + 60000
   }
-}, 60000)
+}, 30000)
