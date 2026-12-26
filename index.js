@@ -20,6 +20,16 @@ const SEED_WINDOW_SEC = 120
 const COOLDOWN_MIN_MS = 30000
 const COOLDOWN_MAX_MS = 120000
 const NOADDR_PENALTY_MS = 5 * 60000
+
+// Реакции
+const REACT_ENABLED = true
+const REACT_MIN_MS = 2 * 60000
+const REACT_MAX_MS = 8 * 60000
+const REACT_MAX_AGE_MS = 5 * 60000
+const EMOJIS = ['😂', '❤️', '👍', '🔥', '😍', '🤝', '🙏']
+
+// Статистика
+const WEEK_MS = 7 * 24 * 3600 * 1000
 // ==================================
 
 const MINI_DIALOGS = [
@@ -30,7 +40,21 @@ const MINI_DIALOGS = [
   ['Ты сериал тот новый начал смотреть?', 'Нет ещё, а стоит?', 'Мне зашёл, первые серии затягивают. Осторожно, залипнешь)', 'Ха, тогда на выходных начну. Давно ничего нормального не было', 'Ну потом обсудим, мне интересно мнение'],
   ['Привет! Как неделя вообще, не завалили на работе?', 'Привет. Пока держусь, но пятница будет жаркая', 'Держись! Мне бы твоё спокойствие)', 'Ха-ха, это только с виду спокойствие. Ладно, побежал', 'Удачи, до связи!'],
   ['Слушай, а что там с нашими на выходных, есть идеи?', 'Привет) Думал просто в парк сходить, погода вроде хорошая будет', 'Мне подходит. С утра или после обеда?', 'Давай после обеда, утром дела есть', 'Договорились, созвонимся в пятницу', 'Окей!'],
-  ['Йо, помнишь, как мы в прошлом году на рыбалку выбирались?', 'Ха, конечно! Ты же тогда телефон чуть не утопил', 'Не напоминай)) Это была волна, я ни при чём', 'Конечно-конечно) Надо повторить этим летом', 'Однозначно! Возьму waterproof чехол теперь', 'Вот это правильный подход))']
+  ['Йо, помнишь, как мы в прошлом году на рыбалку выбирались?', 'Ха, конечно! Ты же тогда телефон чуть не утопил', 'Не напоминай)) Это была волна, я ни при чём', 'Конечно-конечно) Надо повторить этим летом', 'Однозначно! Возьму waterproof чехол теперь', 'Вот это правильный подход))'],
+  ['Привет!', 'Привет! Как дела?', 'Нормально, а у тебя?', 'Да вроде ничего)', 'Ну и отлично!'],
+  ['Как дела?', 'Отлично! Ты как?', 'Тоже неплохо, спасибо)', 'Рад слышать!'],
+  ['Пойдёшь завтра на встречу?', 'Да, конечно!', 'Отлично, тогда до завтра', 'Договорились!'],
+  ['Есть минутка?', 'Привет! Да, слушаю', 'Хотел спросить насчёт пятницы', 'А, помню! Давай вечером обсудим', 'Договорились, до вечера'],
+  ['Слушай, спасибо за вчера!', 'Да не за что, обращайся', 'Очень выручил)', 'Рад помочь!'],
+  ['Ну что, как настроение?', 'Бодрое! А у тебя?', 'Тоже живой))', 'Ну и отлично, так держать'],
+  ['Ты свободен сегодня вечером?', 'Привет! Да, а что?', 'Думал в кино сходить', 'О, отличная идея, я за!'],
+  ['Привет, ты где?', 'Дома, а что?', 'Забыл у тебя книгу, заеду?', 'Да, конечно, заходи'],
+  ['Как выходные прошли?', 'Отлично, отдыхал!', 'А я всю субботу с машиной возился', 'Понимаю, сам так в прошлый раз))'],
+  ['Удачи сегодня!', 'Спасибо! Буду стараться)', 'Уверен, всё получится'],
+  ['Привет! Давно не виделись', 'Привет, да, всё некогда было', 'Надо бы на неделе встретиться', 'Давай, напиши, как освободишься', 'Окей!'],
+  ['Ты новости смотрел?', 'А что случилось?', 'Да так, ничего серьёзного, просто интересно)', 'Ну, расскажешь при встрече', 'Договорились!'],
+  ['Слушай, а ты пельмени сам лепишь или покупные?', 'Ха, конечно покупные, некогда возиться', 'Я вот на выходных налепил, с мужиками)', 'Вот это подход! Уважаю'],
+  ['Привет! Что делаешь?', 'Привет) Работаю потихоньку, а ты?', 'Да тоже самое, скучно)', 'Держись, скоро выходные!']
 ]
 
 // ============ СОСТОЯНИЕ ============
@@ -51,7 +75,13 @@ for (const id of ACCOUNT_IDS) {
     waitingSince: Date.now(),
     cooldownUntil: 0,
     lastPair: null,
-    lastMsgAt: 0
+    lastMsgAt: 0,
+    lastReactAt: 0,
+    inbox: [],
+    weekStart: Date.now(),
+    weekMessages: 0,
+    weekReactions: 0,
+    weekChats: new Set()
   }
 }
 
@@ -90,6 +120,13 @@ function checkReset(a) {
     a.counter = 0
     a.lastReset = Date.now()
   }
+  if (Date.now() - a.weekStart > WEEK_MS) {
+    a.weekStart = Date.now()
+    a.weekMessages = 0
+    a.weekReactions = 0
+    a.weekChats = new Set()
+    logEvent(a, '📊 недельная статистика обнулена')
+  }
 }
 function randomInt(min, max) {
   return min + Math.floor(Math.random() * (max - min + 1))
@@ -114,6 +151,11 @@ function candidatesFor(targetAcc) {
   list.push(`${targetAcc.number}@s.whatsapp.net`)
   return [...new Set(list)]
 }
+function rememberInbox(acc, jid, msgId) {
+  if (!acc || !jid || !msgId) return
+  acc.inbox.push({ jid, msgId, ts: Date.now() })
+  acc.inbox = acc.inbox.slice(-10)
+}
 async function trySend(speaker, targetAcc, text) {
   if (!speaker?.sock) return null
   for (const jid of candidatesFor(targetAcc)) {
@@ -122,6 +164,9 @@ async function trySend(speaker, targetAcc, text) {
       await new Promise(r => setTimeout(r, 1200 + Math.random() * 1800))
       await speaker.sock.sendMessage(jid, { text })
       speaker.lastMsgAt = Date.now()
+      checkReset(speaker)
+      speaker.weekMessages++
+      speaker.weekChats.add(jid)
       return jid
     } catch (e) {
       console.log(`ACC${speaker.id}: попытка на ${jid.split('@')[1]} не удалась: ${e.message}`)
@@ -131,6 +176,37 @@ async function trySend(speaker, targetAcc, text) {
 }
 function wipeSession(id) {
   try { fs.rmSync(`./auth_${id}`, { recursive: true, force: true }) } catch (e) {}
+}
+
+// ============ РЕАКЦИИ ============
+async function maybeReact() {
+  if (!REACT_ENABLED) return
+  if (isQuietHours()) return
+  const now = Date.now()
+  for (const id of ACCOUNT_IDS) {
+    const a = accounts[id]
+    if (!a.sock || !a.number) continue
+    if (now - a.lastReactAt < randomInt(REACT_MIN_MS, REACT_MAX_MS)) continue
+    const candidates = a.inbox.filter(m => now - m.ts <= REACT_MAX_AGE_MS)
+    if (!candidates.length) continue
+    const target = candidates[randomInt(0, candidates.length - 1)]
+    const emoji = EMOJIS[randomInt(0, EMOJIS.length - 1)]
+    try {
+      await a.sock.sendMessage(target.jid, {
+        react: { text: emoji, key: { remoteJid: target.jid, id: target.msgId, fromMe: false } }
+      })
+      a.lastReactAt = now
+      a.lastMsgAt = now
+      checkReset(a)
+      a.weekReactions++
+      a.weekChats.add(target.jid)
+      logEvent(a, `⭐ реакция ${emoji} поставлена`)
+      a.inbox = a.inbox.filter(m => m.msgId !== target.msgId)
+    } catch (e) {
+      console.log(`ACC${a.id}: реакция не удалась: ${e.message}`)
+      a.lastReactAt = now - REACT_MIN_MS / 2
+    }
+  }
 }
 
 // ============ ПАРЫ / ОЧЕРЕДЬ ============
@@ -301,6 +377,7 @@ async function startAccount(id) {
       const rjid = msg.key.remoteJid || ''
       const alt = msg.key.remoteJidAlt || ''
       if (msg.message) a.lastMsgAt = Date.now()
+      if (!msg.key.fromMe && msg.key.id) rememberInbox(a, rjid, msg.key.id)
       if (rjid.endsWith('@lid') && alt.endsWith('@s.whatsapp.net')) learnAddress(alt.split('@')[0], rjid, a.id)
       if (rjid.endsWith('@s.whatsapp.net') && alt.endsWith('@lid')) learnAddress(rjid.split('@')[0], alt, a.id)
       if (seed.partner && Date.now() < seed.until) {
@@ -316,6 +393,9 @@ async function startAccount(id) {
       if (!msg.message || msg.key.fromMe) continue
       const ts = Number(msg.messageTimestamp || 0) * 1000
       if (ts && Date.now() - ts > 5 * 60 * 1000) continue
+      checkReset(a)
+      a.weekMessages++
+      if (rjid) a.weekChats.add(rjid)
       logEvent(a, `входящее от ${rjid.split('@')[0]}`)
     }
   })
@@ -324,6 +404,17 @@ async function startAccount(id) {
 // ============ ВЕБ-ПАНЕЛЬ ============
 const app = express()
 app.use(express.urlencoded({ extended: true }))
+
+function weeklyTotalsHTML() {
+  let msgs = 0, reacts = 0, chats = 0
+  for (const id of ACCOUNT_IDS) {
+    const a = accounts[id]
+    msgs += a.weekMessages
+    reacts += a.weekReactions
+    chats += a.weekChats.size
+  }
+  return `за неделю: 📨 сообщений <b>${msgs}</b> · ⭐ реакций <b>${reacts}</b> · 💬 чатов <b>${chats}</b>`
+}
 
 function activePairsHTML() {
   if (pairs.size === 0) return `<p class="wait">Нет активных пар</p>`
@@ -387,6 +478,10 @@ function card(a) {
     if (a.lastMsgAt) {
       inner += `<p>💬 последнее сообщение: ${agoText(a.lastMsgAt)} назад</p>`
     }
+    if (a.lastReactAt) {
+      inner += `<p>⭐ последняя реакция: ${agoText(a.lastReactAt)} назад</p>`
+    }
+    inner += `<p>📊 за неделю: 📨 ${a.weekMessages} · ⭐ ${a.weekReactions} · 💬 чатов ${a.weekChats.size}</p>`
     inner += `<p>${state}</p>`
   }
   if (a.qr) inner += `<img src="${a.qr}" alt="QR">`
@@ -421,6 +516,7 @@ button.red{background:#e74c3c}
 .log div{margin-bottom:4px;border-bottom:1px solid #222;padding-bottom:4px}
 </style></head><body>
 <h2>📱 Панель WhatsApp-ботов (мульти-пары)</h2>
+<div class="pair"><b>📊 Недельная статистика (все аккаунты)</b><p>${weeklyTotalsHTML()}</p></div>
 <div class="pair"><b>🔄 Активные пары</b>${activePairsHTML()}</div>
 <div class="pair"><b>📋 Очередь свободных</b>${queueHTML()}</div>
 ${seedControls()}
@@ -491,3 +587,4 @@ for (const id of ACCOUNT_IDS) {
 }
 
 setInterval(() => tryAutoPair(), 30000)
+setInterval(() => maybeReact(), 30000)
