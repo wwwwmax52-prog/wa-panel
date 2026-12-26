@@ -224,15 +224,43 @@ function wipeSession(id) {
 }
 
 // ============ НЕЙРОСЕТЬ (Groq) ============
+let lastAIRequest = 0
+const AI_MIN_INTERVAL_MS = 50000 // не чаще 1 запроса в 50 сек
+
 async function generateAIDialog() {
   try {
+    // очередь: ждём, если с прошлого запроса прошло меньше 50 сек
+    const sinceLast = Date.now() - lastAIRequest
+    if (sinceLast < AI_MIN_INTERVAL_MS) {
+      const waitMs = AI_MIN_INTERVAL_MS - sinceLast
+      console.log(`AI: очередь, жду ${Math.round(waitMs / 1000)} сек`)
+      await new Promise(r => setTimeout(r, waitMs))
+    }
+
     const topic = AI_DIALOGS[randomInt(0, AI_DIALOGS.length - 1)]
     console.log('AI: генерирую диалог на тему:', topic)
     const prompt = `Придумай короткий диалог ДВУХ знакомых мужчин на тему «${topic}». Правила: строго 6 реплик, реплики чередуются (1-я говорит первый, 2-я второй и т.д.). Разговорный русский язык, реплики короткие (1-2 предложения), как в реальном WhatsApp: можно смайлики вроде «))» и «)», без канцелярита, без обращений по имени. Ответ верни ТОЛЬКО как JSON-массив из 6 строк, без пояснений.`
-    const resp = await fetch(`https://text.pollinations.ai/${encodeURIComponent(prompt)}`, {
+
+    let resp = await fetch(`https://text.pollinations.ai/${encodeURIComponent(prompt)}`, {
       signal: AbortSignal.timeout(60000)
     })
     console.log('AI: ответ, статус', resp.status)
+    lastAIRequest = Date.now()
+
+    // если упёрлись в лимит — ждём и повторяем один раз
+    if (resp.status === 402) {
+      const errText = await resp.text()
+      const waitMatch = errText.match(/wait (\d+) seconds/)
+      const waitSec = waitMatch ? +waitMatch[1] + 5 : 50
+      console.log(`AI: лимит, повтор через ${waitSec} сек`)
+      await new Promise(r => setTimeout(r, waitSec * 1000))
+      resp = await fetch(`https://text.pollinations.ai/${encodeURIComponent(prompt)}`, {
+        signal: AbortSignal.timeout(60000)
+      })
+      console.log('AI: повтор, статус', resp.status)
+      lastAIRequest = Date.now()
+    }
+
     const text = await resp.text()
     console.log('AI: сырой ответ (первые 150 симв.):', text.slice(0, 150))
     const jsonMatch = text.match(/\[[\s\S]*\]/)
