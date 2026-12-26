@@ -154,6 +154,20 @@ function tryAutoPair() {
   }
 }
 
+function shufflePairs() {
+  for (const id of [...pairs.keys()]) stopPair(id, 'перемешивание')
+  for (const id of ACCOUNT_IDS) accounts[id].cooldownUntil = 0
+  const free = getFreeAccounts().sort(() => Math.random() - 0.5)
+  while (free.length >= 2) {
+    const a = free.shift()
+    let bIdx = free.findIndex(x => a.lastPair !== x.id)
+    if (bIdx === -1) bIdx = 0
+    const b = free.splice(bIdx, 1)[0]
+    startPair(a.id, b.id)
+  }
+  logEvent(accounts[HUB_ID], '🔀 партнёры перемешаны')
+}
+
 function startPair(aId, bId) {
   const a = accounts[aId], b = accounts[bId]
   if (!a || !b || a.busy || b.busy) return null
@@ -273,7 +287,6 @@ async function startAccount(id) {
       if (code !== 401) {
         setTimeout(() => startAccount(id), 5000)
       } else {
-        // аккаунт вышел — стираем сессию и сразу выдаём новый QR
         a.status = 'Вышел — создаю новый QR...'
         logEvent(a, 'сброс старой сессии, будет новый QR')
         a.number = null
@@ -391,7 +404,7 @@ app.get('/', (req, res) => {
   const cards = Object.values(accounts).map(card).join('')
   res.send(`<!DOCTYPE html><html lang="ru"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="refresh" content="35"><title>WA Панель</title>
+<meta http-equiv="refresh" content="30"><title>WA Панель</title>
 <style>
 body{font-family:sans-serif;background:#111;color:#eee;margin:0;padding:16px}
 .pair{background:#232838;border-radius:12px;padding:14px;margin-bottom:14px}
@@ -414,6 +427,7 @@ ${seedControls()}
 <div class="pair">
   <form method="post" action="/pair/force" style="display:inline"><button style="width:auto;padding:8px 16px">▶ Спаррить сейчас</button></form>
   <form method="post" action="/pair/stopall" style="display:inline"><button class="red" style="width:auto;padding:8px 16px">⏹ Остановить все</button></form>
+  <form method="post" action="/pair/shuffle" style="display:inline"><button style="width:auto;padding:8px 16px;background:#8e44ad">🔀 Перемешать пары</button></form>
 </div>
 <div class="grid">${cards}</div>
 <p style="color:#888">Обновление каждые 30 сек</p>
@@ -461,6 +475,11 @@ app.post('/pair/force', (req, res) => {
 
 app.post('/pair/stopall', (req, res) => {
   for (const id of [...pairs.keys()]) stopPair(id, 'вручную')
+  res.redirect('/')
+})
+
+app.post('/pair/shuffle', (req, res) => {
+  shufflePairs()
   res.redirect('/')
 })
 
