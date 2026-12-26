@@ -629,6 +629,10 @@ button.red{background:#e74c3c}
 .log div{margin-bottom:4px;border-bottom:1px solid #222;padding-bottom:4px}
 </style></head><body>
 <h2>📱 Панель WhatsApp-ботов (мульти-пары + AI)</h2>
+<div class="pair"><b>⚙️ Прогрев: ${enginePaused ? '<span class="wait">⏸ НА ПАУЗЕ</span>' : '<span class="ok">▶ РАБОТАЕТ</span>'}</b>
+  <form method="post" action="/engine/pause" style="display:inline"><button class="red" style="width:auto;padding:8px 16px">⏹ Стоп прогрев</button></form>
+  <form method="post" action="/engine/resume" style="display:inline"><button style="width:auto;padding:8px 16px">▶ Старт прогрева</button></form>
+</div>
 <div class="pair"><b>📊 Недельная статистика (все аккаунты)</b><p>${weeklyTotalsHTML()}</p></div>
 <div class="pair"><b>🔄 Активные пары</b>${activePairsHTML()}</div>
 <div class="pair"><b>📋 Очередь свободных</b>${queueHTML()}</div>
