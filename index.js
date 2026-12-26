@@ -36,7 +36,7 @@ const TG_TOKEN = process.env.TG_TOKEN || ''
 const TG_CHAT_ID = process.env.TG_CHAT_ID || ''
 
 // Нейросеть (Groq, ключ на Render: GROQ_KEY)
-const GROQ_KEY = process.env.GROQ_KEY || ''
+const GROQ_KEY = (process.env.GROQ_KEY || '').trim()
 const AI_MODEL = 'llama-3.1-8b-instant'
 const AI_DIALOGS = [
   'обсуждение футбольного матча вчера',
