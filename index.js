@@ -8,9 +8,9 @@ import makeWASocket, {
 } from '@whiskeysockets/baileys'
 
 // ============ НАСТРОЙКИ ============
-const ACCOUNT_IDS = [1, 2, 3, 4, 5, 6]
+const ACCOUNT_IDS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
 const HUB_ID = 1
-const QUIET_ENABLED = false   // верни true, когда закончим тесты
+const QUIET_ENABLED = false   // работа 24/7, старт/стоп вручную с панели
 const QUIET_START = 23
 const QUIET_END = 7
 const DAILY_LIMIT = 100
@@ -30,6 +30,10 @@ const EMOJIS = ['😂', '❤️', '👍', '🔥', '😍', '🤝', '🙏']
 
 // Статистика
 const WEEK_MS = 7 * 24 * 3600 * 1000
+
+// Telegram (задаётся на Render в Environment)
+const TG_TOKEN = process.env.TG_TOKEN || ''
+const TG_CHAT_ID = process.env.TG_CHAT_ID || ''
 // ==================================
 
 const MINI_DIALOGS = [
@@ -89,6 +93,22 @@ const pairs = new Map()
 let pairCounter = 1
 const addr = {}
 const seed = { partner: null, until: 0 }
+let lastTgReport = Date.now()
+
+// ============ TELEGRAM ============
+async function tgSend(text) {
+  if (!TG_TOKEN || !TG_CHAT_ID) return
+  try {
+    await fetch(`https://api.telegram.org/bot${TG_TOKEN}/sendMessage`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ chat_id: TG_CHAT_ID, text })
+    })
+  } catch (e) {
+    console.log('TG ошибка:', e.message)
+  }
+}
+// ==================================
 
 // ============ ХЕЛПЕРЫ ============
 function logEvent(a, text) {
@@ -242,6 +262,7 @@ function shufflePairs() {
     startPair(a.id, b.id)
   }
   logEvent(accounts[HUB_ID], '🔀 партнёры перемешаны')
+  tgSend('🔀 Партнёры перемешаны вручную')
 }
 
 function startPair(aId, bId) {
@@ -311,6 +332,7 @@ async function sendStep(pairId) {
   const usedJid = await trySend(speaker, listener, text)
   if (!usedJid) {
     logEvent(speaker, `❌ адрес акк ${listener.id} неизвестен — нужно «Знакомство» в панели`)
+    tgSend(`⚠️ Акк ${speaker.id}: адрес акк ${listener.id} неизвестен.\nНужно «Знакомство» на панели.`)
     stopPair(pairId, 'нет адреса')
     return
   }
@@ -353,6 +375,7 @@ async function startAccount(id) {
       a.number = sock.user.id.split(':')[0]
       a.waitingSince = Date.now()
       logEvent(a, `подключён, номер ${a.number}`)
+      tgSend(`✅ Акк ${id} подключён: ${a.number}`)
       setTimeout(() => tryAutoPair(), 5000)
     }
     if (connection === 'close') {
@@ -365,6 +388,7 @@ async function startAccount(id) {
       } else {
         a.status = 'Вышел — создаю новый QR...'
         logEvent(a, 'сброс старой сессии, будет новый QR')
+        tgSend(`❌ Акк ${id} (${a.number || 'номер неизвестен'}) вышел.\nНа панели уже новый QR — отсканируй.`)
         a.number = null
         wipeSession(id)
         setTimeout(() => startAccount(id), 3000)
@@ -387,6 +411,7 @@ async function startAccount(id) {
         if (a.id === seed.partner && H?.number) learnAddress(H.number, rjid, a.id)
         if (P?.number && H?.number && addr[P.number] && addr[H.number]) {
           logEvent(H, `✅ знакомство с акк ${seed.partner} завершено`)
+          tgSend(`🔗 Знакомство акк ${seed.partner} завершено ✅`)
           seed.partner = null
         }
       }
@@ -552,6 +577,7 @@ app.post('/account/:id/reset', (req, res) => {
   a.number = null
   a.qr = null
   logEvent(a, '🔑 сброс сессии — генерирую новый QR')
+  tgSend(`🔑 Акк ${id}: сброс сессии, новый QR на панели`)
   setTimeout(() => startAccount(id), 2000)
   res.redirect('/')
 })
@@ -566,11 +592,13 @@ app.post('/seed/:p', (req, res) => {
 app.post('/pair/force', (req, res) => {
   for (const id of ACCOUNT_IDS) accounts[id].cooldownUntil = 0
   tryAutoPair()
+  tgSend('▶ Диалоги запущены вручную')
   res.redirect('/')
 })
 
 app.post('/pair/stopall', (req, res) => {
   for (const id of [...pairs.keys()]) stopPair(id, 'вручную')
+  tgSend('⏹ Все диалоги остановлены вручную')
   res.redirect('/')
 })
 
@@ -580,7 +608,10 @@ app.post('/pair/shuffle', (req, res) => {
 })
 
 const PORT = process.env.PORT || 3000
-app.listen(PORT, () => console.log('Панель запущена на порту ' + PORT))
+app.listen(PORT, () => {
+  console.log('Панель запущена на порту ' + PORT)
+  tgSend('🚀 Сервер WA-панели запущен')
+})
 
 for (const id of ACCOUNT_IDS) {
   startAccount(id).catch(e => console.log(`Ошибка запуска acc${id}:`, e.message))
@@ -588,3 +619,18 @@ for (const id of ACCOUNT_IDS) {
 
 setInterval(() => tryAutoPair(), 30000)
 setInterval(() => maybeReact(), 30000)
+
+// Ежедневный отчёт в Telegram (раз в 24 часа)
+setInterval(async () => {
+  if (Date.now() - lastTgReport < 24 * 3600 * 1000) return
+  lastTgReport = Date.now()
+  const lines = ['📊 Ежедневный отчёт:']
+  for (const id of ACCOUNT_IDS) {
+    const a = accounts[id]
+    if (a.number) {
+      lines.push(`Акк ${id} (${a.number}): реплик сегодня ${a.counter}, 📨${a.weekMessages} ⭐${a.weekReactions} 💬${a.weekChats.size} за неделю`)
+    }
+  }
+  lines.push(`Активных пар сейчас: ${pairs.size}`)
+  await tgSend(lines.join('\n'))
+}, 3600000)
