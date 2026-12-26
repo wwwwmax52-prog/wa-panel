@@ -10,7 +10,7 @@ import makeWASocket, {
 // ============ НАСТРОЙКИ ============
 const ACCOUNT_IDS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
 const HUB_ID = 1
-const QUIET_ENABLED = false   // работа 24/7, старт/стоп вручную с панели
+const QUIET_ENABLED = false
 const QUIET_START = 23
 const QUIET_END = 7
 const DAILY_LIMIT = 100
@@ -34,6 +34,32 @@ const WEEK_MS = 7 * 24 * 3600 * 1000
 // Telegram (задаётся на Render в Environment)
 const TG_TOKEN = process.env.TG_TOKEN || ''
 const TG_CHAT_ID = process.env.TG_CHAT_ID || ''
+
+// Нейросеть (Groq, ключ на Render: GROQ_KEY)
+const GROQ_KEY = process.env.GROQ_KEY || ''
+const AI_MODEL = 'llama-3.1-8b-instant'
+const AI_DIALOGS = [
+  'обсуждение футбольного матча вчера',
+  'планы на выходные и поездка за город',
+  'ремонт в квартире и выбор материалов',
+  'новый сериал, который оба начали смотреть',
+  'покупка нового телефона, советы по выбору',
+  'как прошла рабочая неделя, устали оба',
+  'готовка: обмен простыми рецептами',
+  'машина: замена масла и поездка в сервис',
+  'дача: урожай и что посадить в следующем году',
+  'подарок на день рождения общему другу',
+  'отпуск: море или горы, куда лучше поехать',
+  'спортзал: мотивация ходить регулярно',
+  'погода и когда уже наступит лето',
+  'встреча выпускников, кто придёт',
+  'дети и школа, как учатся',
+  'рыбалка и последние новости',
+  'книги: что почитать посоветовать',
+  'кошки или собаки, у кого какие питомцы',
+  'гаджеты и умный дом, стоит ли',
+  'пятница и планы на вечер'
+]
 // ==================================
 
 const MINI_DIALOGS = [
@@ -108,7 +134,6 @@ async function tgSend(text) {
     console.log('TG ошибка:', e.message)
   }
 }
-// ==================================
 
 // ============ ХЕЛПЕРЫ ============
 function logEvent(a, text) {
@@ -198,6 +223,39 @@ function wipeSession(id) {
   try { fs.rmSync(`./auth_${id}`, { recursive: true, force: true }) } catch (e) {}
 }
 
+// ============ НЕЙРОСЕТЬ (Groq) ============
+async function generateAIDialog() {
+  if (!GROQ_KEY) return null
+  try {
+    const topic = AI_DIALOGS[randomInt(0, AI_DIALOGS.length - 1)]
+    const resp = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': `Bearer ${GROQ_KEY}`
+      },
+      body: JSON.stringify({
+        model: AI_MODEL,
+        temperature: 1.1,
+        messages: [{
+          role: 'user',
+          content: `Придумай короткий диалог ДВУХ знакомых мужчин на тему «${topic}». Правила: строго 6 реплик, реплики чередуются (1-я говорит первый, 2-я второй и т.д.). Разговорный русский язык, реплики короткие (1-2 предложения), как в реальном WhatsApp: можно смайлики вроде «))» и «)», без канцелярита, без обращений по имени. Ответ верни ТОЛЬКО как JSON-массив из 6 строк, без пояснений.`
+        }]
+      })
+    })
+    const data = await resp.json()
+    const text = data.choices?.[0]?.message?.content || ''
+    const jsonMatch = text.match(/\[[\s\S]*\]/)
+    if (!jsonMatch) return null
+    const arr = JSON.parse(jsonMatch[0])
+    if (!Array.isArray(arr) || arr.length < 4) return null
+    return arr.map(s => String(s).slice(0, 200))
+  } catch (e) {
+    console.log('AI-генерация не удалась:', e.message)
+    return null
+  }
+}
+
 // ============ РЕАКЦИИ ============
 async function maybeReact() {
   if (!REACT_ENABLED) return
@@ -238,7 +296,7 @@ function getFreeAccounts() {
     .sort((a, b) => (a.waitingSince || 0) - (b.waitingSince || 0))
 }
 
-function tryAutoPair() {
+async function tryAutoPair() {
   if (isQuietHours()) return
   const free = getFreeAccounts()
   while (free.length >= 2) {
@@ -246,11 +304,11 @@ function tryAutoPair() {
     let bIdx = free.findIndex(x => a.lastPair !== x.id)
     if (bIdx === -1) bIdx = 0
     const b = free.splice(bIdx, 1)[0]
-    startPair(a.id, b.id)
+    await startPair(a.id, b.id)
   }
 }
 
-function shufflePairs() {
+async function shufflePairs() {
   for (const id of [...pairs.keys()]) stopPair(id, 'перемешивание')
   for (const id of ACCOUNT_IDS) accounts[id].cooldownUntil = 0
   const free = getFreeAccounts().sort(() => Math.random() - 0.5)
@@ -259,25 +317,27 @@ function shufflePairs() {
     let bIdx = free.findIndex(x => a.lastPair !== x.id)
     if (bIdx === -1) bIdx = 0
     const b = free.splice(bIdx, 1)[0]
-    startPair(a.id, b.id)
+    await startPair(a.id, b.id)
   }
   logEvent(accounts[HUB_ID], '🔀 партнёры перемешаны')
   tgSend('🔀 Партнёры перемешаны вручную')
 }
 
-function startPair(aId, bId) {
+async function startPair(aId, bId) {
   const a = accounts[aId], b = accounts[bId]
   if (!a || !b || a.busy || b.busy) return null
   if (!a.sock || !b.sock || !a.number || !b.number) return null
   const pairId = pairCounter++
-  const dialog = pickDialog()
-  const pair = { id: pairId, aId, bId, dialog, step: 0, running: true }
+  let dialog = await generateAIDialog()
+  const isAI = !!dialog
+  if (!dialog) dialog = pickDialog()
+  const pair = { id: pairId, aId, bId, dialog, step: 0, running: true, isAI }
   pairs.set(pairId, pair)
   a.busy = true; a.pairId = pairId
   b.busy = true; b.pairId = pairId
   a.lastPair = bId
   b.lastPair = aId
-  logEvent(a, `▶ пара с акк ${bId} (id=${pairId}, ${dialog.length} реплик)`)
+  logEvent(a, `▶ пара с акк ${bId} (id=${pairId}, ${dialog.length} реплик${isAI ? ', 🤖 AI' : ''})`)
   logEvent(b, `▶ пара с акк ${aId} (id=${pairId})`)
   scheduleStep(pairId, randomInt(5, 20))
   return pairId
@@ -446,7 +506,7 @@ function activePairsHTML() {
   let html = ''
   for (const p of pairs.values()) {
     html += `<div class="pair-row">
-      <span class="ok">🔄 Пара #${p.id}: Акк ${p.aId} ↔ Акк ${p.bId}</span>
+      <span class="ok">🔄 Пара #${p.id}: Акк ${p.aId} ↔ Акк ${p.bId}${p.isAI ? ' 🤖' : ''}</span>
       <span class="wait">реплика ${p.step + 1}/${p.dialog.length}</span>
     </div>`
   }
@@ -493,7 +553,7 @@ function card(a) {
     if (a.busy && a.pairId && pairs.has(a.pairId)) {
       const pair = pairs.get(a.pairId)
       const partnerId = pair.aId === a.id ? pair.bId : pair.aId
-      state = `<span class="ok">🔄 в паре с акк ${partnerId} (реплика ${pair.step + 1}/${pair.dialog.length})</span>`
+      state = `<span class="ok">🔄 в паре с акк ${partnerId} (реплика ${pair.step + 1}/${pair.dialog.length})${pair.isAI ? ' 🤖' : ''}</span>`
     } else if (a.cooldownUntil && Date.now() < a.cooldownUntil) {
       state = `<span class="wait">💤 отдых до ${fmtMSK(a.cooldownUntil)}</span>`
     } else {
@@ -540,7 +600,7 @@ button.red{background:#e74c3c}
 .log{margin-top:10px;background:#111;border-radius:8px;padding:10px;font-size:12px;color:#8ab4f8;word-break:break-all}
 .log div{margin-bottom:4px;border-bottom:1px solid #222;padding-bottom:4px}
 </style></head><body>
-<h2>📱 Панель WhatsApp-ботов (мульти-пары)</h2>
+<h2>📱 Панель WhatsApp-ботов (мульти-пары + AI)</h2>
 <div class="pair"><b>📊 Недельная статистика (все аккаунты)</b><p>${weeklyTotalsHTML()}</p></div>
 <div class="pair"><b>🔄 Активные пары</b>${activePairsHTML()}</div>
 <div class="pair"><b>📋 Очередь свободных</b>${queueHTML()}</div>
@@ -589,9 +649,9 @@ app.post('/seed/:p', (req, res) => {
   res.redirect('/')
 })
 
-app.post('/pair/force', (req, res) => {
+app.post('/pair/force', async (req, res) => {
   for (const id of ACCOUNT_IDS) accounts[id].cooldownUntil = 0
-  tryAutoPair()
+  await tryAutoPair()
   tgSend('▶ Диалоги запущены вручную')
   res.redirect('/')
 })
@@ -602,15 +662,15 @@ app.post('/pair/stopall', (req, res) => {
   res.redirect('/')
 })
 
-app.post('/pair/shuffle', (req, res) => {
-  shufflePairs()
+app.post('/pair/shuffle', async (req, res) => {
+  await shufflePairs()
   res.redirect('/')
 })
 
 const PORT = process.env.PORT || 3000
 app.listen(PORT, () => {
   console.log('Панель запущена на порту ' + PORT)
-  tgSend('🚀 Сервер WA-панели запущен')
+  tgSend('🚀 Сервер WA-панели запущен (с AI-диалогами)')
 })
 
 for (const id of ACCOUNT_IDS) {
@@ -620,7 +680,7 @@ for (const id of ACCOUNT_IDS) {
 setInterval(() => tryAutoPair(), 30000)
 setInterval(() => maybeReact(), 30000)
 
-// Ежедневный отчёт в Telegram (раз в 24 часа)
+// Ежедневный отчёт в Telegram
 setInterval(async () => {
   if (Date.now() - lastTgReport < 24 * 3600 * 1000) return
   lastTgReport = Date.now()
