@@ -9,14 +9,13 @@ import makeWASocket, {
 
 // ============ НАСТРОЙКИ ============
 const QUIET_ENABLED = true
-const QUIET_START = 12
-const QUIET_END = 19
+
 const DAILY_LIMIT = 40
 const MIN_DELAY_SEC = 20
 const MAX_DELAY_SEC = 150
 const PAUSE_BETWEEN_DIALOGS_MIN = 120
 const PAUSE_BETWEEN_DIALOGS_MAX = 360
-
+const QUIET_ENABLED = false
 const DIALOGS = [
   [
     'Привет! Давно не виделись, как ты?',
