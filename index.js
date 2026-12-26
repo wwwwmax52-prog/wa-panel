@@ -119,6 +119,7 @@ const pairs = new Map()
 let pairCounter = 1
 const addr = {}
 const seed = { partner: null, until: 0 }
+let enginePaused = false
 let lastTgReport = Date.now()
 
 // ============ TELEGRAM ============
@@ -284,6 +285,7 @@ async function generateAIDialog() {
 // ============ РЕАКЦИИ ============
 async function maybeReact() {
   if (!REACT_ENABLED) return
+  if (enginePaused) return
   if (isQuietHours()) return
   const now = Date.now()
   for (const id of ACCOUNT_IDS) {
@@ -322,6 +324,7 @@ function getFreeAccounts() {
 }
 
 async function tryAutoPair() {
+  if (enginePaused) return
   if (isQuietHours()) return
   const free = getFreeAccounts()
   while (free.length >= 2) {
@@ -685,6 +688,23 @@ app.post('/pair/stopall', (req, res) => {
   for (const id of [...pairs.keys()]) stopPair(id, 'вручную')
   tgSend('⏹ Все диалоги остановлены вручную')
   res.redirect('/')
+})
+
+app.post('/engine/pause', (req, res) => {
+  enginePaused = true
+  for (const id of [...pairs.keys()]) stopPair(id, 'пауза')
+  logEvent(accounts[HUB_ID], '⏸ прогрев на паузе')
+  tgSend('⏸ Прогрев остановлен. Аккаунты онлайн, QR не слетит.')
+  res.redirect('/')
+})
+
+app.post('/engine/resume', (req, res) => {
+  enginePaused = false
+  for (const id of ACCOUNT_IDS) accounts[id].cooldownUntil = 0
+  logEvent(accounts[HUB_ID], '▶ прогрев возобновлён')
+  tgSend('▶ Прогрев запущен')
+  tryAutoPair()
+  res.redirect('/')  
 })
 
 app.post('/pair/shuffle', async (req, res) => {
