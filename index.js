@@ -391,7 +391,7 @@ app.get('/', (req, res) => {
   const cards = Object.values(accounts).map(card).join('')
   res.send(`<!DOCTYPE html><html lang="ru"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="refresh" content="5"><title>WA Панель</title>
+<meta http-equiv="refresh" content="35"><title>WA Панель</title>
 <style>
 body{font-family:sans-serif;background:#111;color:#eee;margin:0;padding:16px}
 .pair{background:#232838;border-radius:12px;padding:14px;margin-bottom:14px}
@@ -416,7 +416,7 @@ ${seedControls()}
   <form method="post" action="/pair/stopall" style="display:inline"><button class="red" style="width:auto;padding:8px 16px">⏹ Остановить все</button></form>
 </div>
 <div class="grid">${cards}</div>
-<p style="color:#888">Обновление каждые 5 сек</p>
+<p style="color:#888">Обновление каждые 30 сек</p>
 </body></html>`)
 })
 
