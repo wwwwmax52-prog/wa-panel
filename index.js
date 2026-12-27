@@ -906,6 +906,26 @@ app.post('/engine/resume', (req, res) => {
   res.redirect('/')
 })
 
+app.get('/testtg', async (req, res) => {
+  const info = {
+    token_set: TG_TOKEN ? `да (${TG_TOKEN.length} симв., начинается: ${TG_TOKEN.slice(0, 8)}...)` : 'НЕТ ❌',
+    chat_id: TG_CHAT_ID || 'НЕТ ❌'
+  }
+  let sendResult = 'не выполнено'
+  try {
+    const r = await fetch(`https://api.telegram.org/bot${TG_TOKEN}/sendMessage`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ chat_id: TG_CHAT_ID, text: '🔧 Тест отправки с панели — если видишь это, всё работает!' })
+    })
+    const d = await r.json()
+    sendResult = d.ok ? 'успех ✅' : 'ошибка: ' + JSON.stringify(d).slice(0, 200)
+  } catch (e) {
+    sendResult = 'fetch упал: ' + e.message
+  }
+  res.send(`<pre>Настройки: ${JSON.stringify(info, null, 2)}\nОтправка: ${sendResult}</pre>`)
+})
+
 const PORT = process.env.PORT || 3000
 app.listen(PORT, () => {
   console.log('Панель запущена на порту ' + PORT)
