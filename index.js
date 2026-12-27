@@ -35,9 +35,8 @@ const WEEK_MS = 7 * 24 * 3600 * 1000
 const TG_TOKEN = process.env.TG_TOKEN || ''
 const TG_CHAT_ID = process.env.TG_CHAT_ID || ''
 
-// Нейросеть (Groq, ключ на Render: GROQ_KEY)
-const GROQ_KEY = (process.env.GROQ_KEY || '').trim()
-const AI_MODEL = 'llama-3.1-8b-instant'
+// Нейросеть
+const AI_MODEL = 'meta-llama/llama-3.1-8b-instruct:free'
 const AI_DIALOGS = [
   'обсуждение футбольного матча вчера',
   'планы на выходные и поездка за город',
@@ -119,8 +118,8 @@ const pairs = new Map()
 let pairCounter = 1
 const addr = {}
 const seed = { partner: null, until: 0 }
-let enginePaused = false
 let lastTgReport = Date.now()
+let enginePaused = false
 
 // ============ TELEGRAM ============
 async function tgSend(text) {
@@ -224,13 +223,12 @@ function wipeSession(id) {
   try { fs.rmSync(`./auth_${id}`, { recursive: true, force: true }) } catch (e) {}
 }
 
-// ============ НЕЙРОСЕТЬ (Groq) ============
+// ============ НЕЙРОСЕТЬ (Pollinations) ============
 let lastAIRequest = 0
-const AI_MIN_INTERVAL_MS = 50000 // не чаще 1 запроса в 50 сек
+const AI_MIN_INTERVAL_MS = 50000
 
 async function generateAIDialog() {
   try {
-    // очередь: ждём, если с прошлого запроса прошло меньше 50 сек
     const sinceLast = Date.now() - lastAIRequest
     if (sinceLast < AI_MIN_INTERVAL_MS) {
       const waitMs = AI_MIN_INTERVAL_MS - sinceLast
@@ -248,7 +246,6 @@ async function generateAIDialog() {
     console.log('AI: ответ, статус', resp.status)
     lastAIRequest = Date.now()
 
-    // если упёрлись в лимит — ждём и повторяем один раз
     if (resp.status === 402) {
       const errText = await resp.text()
       const waitMatch = errText.match(/wait (\d+) seconds/)
@@ -355,20 +352,28 @@ async function startPair(aId, bId) {
   const a = accounts[aId], b = accounts[bId]
   if (!a || !b || a.busy || b.busy) return null
   if (!a.sock || !b.sock || !a.number || !b.number) return null
-  const pairId = pairCounter++
-  let dialog = await generateAIDialog()
-  const isAI = !!dialog
-  if (!dialog) dialog = pickDialog()
-  const pair = { id: pairId, aId, bId, dialog, step: 0, running: true, isAI }
-  pairs.set(pairId, pair)
-  a.busy = true; a.pairId = pairId
-  b.busy = true; b.pairId = pairId
-  a.lastPair = bId
-  b.lastPair = aId
-  logEvent(a, `▶ пара с акк ${bId} (id=${pairId}, ${dialog.length} реплик${isAI ? ', 🤖 AI' : ''})`)
-  logEvent(b, `▶ пара с акк ${aId} (id=${pairId})`)
-  scheduleStep(pairId, randomInt(5, 20))
-  return pairId
+  // сразу резервируем аккаунты, чтобы параллельные вызовы не создали дубли
+  a.busy = true; b.busy = true
+  try {
+    const pairId = pairCounter++
+    let dialog = await generateAIDialog()
+    const isAI = !!dialog
+    if (!dialog) dialog = pickDialog()
+    const pair = { id: pairId, aId, bId, dialog, step: 0, running: true, isAI }
+    pairs.set(pairId, pair)
+    a.pairId = pairId
+    b.pairId = pairId
+    a.lastPair = bId
+    b.lastPair = aId
+    logEvent(a, `▶ пара с акк ${bId} (id=${pairId}, ${dialog.length} реплик${isAI ? ', 🤖 AI' : ''})`)
+    logEvent(b, `▶ пара с акк ${aId} (id=${pairId})`)
+    scheduleStep(pairId, randomInt(5, 20))
+    return pairId
+  } catch (e) {
+    a.busy = false; b.busy = false
+    logEvent(a, 'ошибка создания пары: ' + e.message)
+    return null
+  }
 }
 
 function stopPair(pairId, reason) {
@@ -694,6 +699,11 @@ app.post('/pair/stopall', (req, res) => {
   res.redirect('/')
 })
 
+app.post('/pair/shuffle', async (req, res) => {
+  await shufflePairs()
+  res.redirect('/')
+})
+
 app.post('/engine/pause', (req, res) => {
   enginePaused = true
   for (const id of [...pairs.keys()]) stopPair(id, 'пауза')
@@ -708,18 +718,13 @@ app.post('/engine/resume', (req, res) => {
   logEvent(accounts[HUB_ID], '▶ прогрев возобновлён')
   tgSend('▶ Прогрев запущен')
   tryAutoPair()
-  res.redirect('/')  
-})
-
-app.post('/pair/shuffle', async (req, res) => {
-  await shufflePairs()
   res.redirect('/')
 })
 
 const PORT = process.env.PORT || 3000
 app.listen(PORT, () => {
   console.log('Панель запущена на порту ' + PORT)
-  tgSend('🚀 Сервер WA-панели запущен (с AI-диалогами)')
+  tgSend('🚀 Сервер WA-панели запущен (AI + пауза прогрева)')
 })
 
 for (const id of ACCOUNT_IDS) {
@@ -729,7 +734,6 @@ for (const id of ACCOUNT_IDS) {
 setInterval(() => tryAutoPair(), 30000)
 setInterval(() => maybeReact(), 30000)
 
-// Ежедневный отчёт в Telegram
 setInterval(async () => {
   if (Date.now() - lastTgReport < 24 * 3600 * 1000) return
   lastTgReport = Date.now()
