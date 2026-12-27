@@ -589,11 +589,29 @@ async function generateAIDialog() {
 // ============ ГОЛОСОВЫЕ (TTS) ============
 async function makeVoice(text) {
   try {
-    const clean = text.replace(/[«»"'()]/g, '').slice(0, 300)
-    const resp = await fetch(`https://text.pollinations.ai/${encodeURIComponent(clean)}?model=openai-audio&voice=ash`, {
-      signal: AbortSignal.timeout(30000)
+    const clean = text.replace(/[«»"']/g, '').slice(0, 300)
+    const resp = await fetch('https://text.pollinations.ai/openai', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        model: 'openai-audio',
+        voice: 'alloy',
+        input: clean
+      }),
+      signal: AbortSignal.timeout(45000)
     })
-    if (!resp.ok) { console.log('VOICE: статус', resp.status); return null }
+    console.log('VOICE: статус', resp.status)
+    if (!resp.ok) {
+      const t = await resp.text()
+      console.log('VOICE: ответ:', t.slice(0, 120))
+      return null
+    }
+    const ct = resp.headers.get('content-type') || ''
+    if (!ct.includes('audio')) {
+      const t = await resp.text()
+      console.log('VOICE: не аудио (' + ct + '):', t.slice(0, 120))
+      return null
+    }
     const buf = Buffer.from(await resp.arrayBuffer())
     if (buf.length < 2000) { console.log('VOICE: файл слишком маленький'); return null }
     console.log('VOICE: озвучка готова,', Math.round(buf.length / 1024), 'КБ')
