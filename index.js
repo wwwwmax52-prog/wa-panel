@@ -8,7 +8,7 @@ import makeWASocket, {
 } from '@whiskeysockets/baileys'
 
 // ============ НАСТРОЙКИ ============
-const ACCOUNT_IDS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+const ACCOUNT_IDS = [1, 2, 3, 4]
 const HUB_ID = 1
 const QUIET_ENABLED = false
 const QUIET_START = 23
@@ -428,7 +428,7 @@ function logEvent(a, text) {
   if (!a) return
   const time = new Date().toLocaleTimeString('ru-RU', { timeZone: 'Europe/Moscow' })
   a.events.unshift(`[${time}] ${text}`)
-  a.events = a.events.slice(0, 6)
+  a.events = a.events.slice(0, 3)
   console.log(`ACC${a.id}: ${text}`)
 }
 function mskHour() {
