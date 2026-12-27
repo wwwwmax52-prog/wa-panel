@@ -165,12 +165,20 @@ async function tgPoll() {
     if (!data.ok || !data.result?.length) return
     for (const upd of data.result) {
       tgOffset = upd.update_id + 1
+      if (upd.callback_query) {
+        console.log('TG кнопка:', upd.callback_query.data)
+        if (String(upd.callback_query.from.id) !== String(TG_CHAT_ID)) continue
+        await handleTgCallback(upd.callback_query.data, upd.callback_query.id)
+        continue
+      }
       const msg = upd.message
       if (!msg || !msg.text) continue
-      if (String(msg.chat.id) !== String(TG_CHAT_ID)) continue // только твой чат
+      if (String(msg.chat.id) !== String(TG_CHAT_ID)) continue
       await handleTgCommand(msg.text.trim())
     }
-  } catch (e) { /* polling тихо */ }
+  } catch (e) {
+    console.log('TG poll ошибка:', e.message)
+  }
 }
 
 const TG_MAIN_MENU = {
