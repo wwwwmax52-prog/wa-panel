@@ -27,6 +27,10 @@ const REACT_MIN_MS = 2 * 60000
 const REACT_MAX_MS = 8 * 60000
 const REACT_MAX_AGE_MS = 5 * 60000
 const EMOJIS = ['😂', '❤️', '👍', '🔥', '😍', '🤝', '🙏']
+// Голосовые сообщения
+const VOICE_ENABLED = true
+const VOICE_EVERY_N_PAIRS = 3      // голосовая в каждом 3-м диалоге
+let pairCounterForVoice = 0
 
 // Статистика
 const WEEK_MS = 7 * 24 * 3600 * 1000
@@ -489,11 +493,30 @@ function rememberInbox(acc, jid, msgId) {
   acc.inbox.push({ jid, msgId, ts: Date.now() })
   acc.inbox = acc.inbox.slice(-10)
 }
-async function trySend(speaker, targetAcc, text) {
+async function trySend(speaker, targetAcc, text, asVoice) {
   if (!speaker?.sock) return null
   for (const jid of candidatesFor(targetAcc)) {
     try {
-      await speaker.sock.sendPresenceUpdate('composing', jid)
+      await speaker.sock.sendPresenceUpdate(asVoice ? 'recording' : 'composing', jid)
+
+      if (asVoice) {
+        const audio = await makeVoice(text)
+        if (audio) {
+          const secs = Math.max(2, Math.round(text.length / 14))
+          await speaker.sock.sendMessage(jid, {
+            audio,
+            ptt: true,
+            seconds: secs,
+            mimetype: 'audio/mpeg'
+          })
+          speaker.lastMsgAt = Date.now()
+          checkReset(speaker)
+          speaker.weekMessages++
+          speaker.weekChats.add(jid)
+          return jid
+        }
+      }
+
       await new Promise(r => setTimeout(r, 1200 + Math.random() * 1800))
       await speaker.sock.sendMessage(jid, { text })
       speaker.lastMsgAt = Date.now()
@@ -559,6 +582,24 @@ async function generateAIDialog() {
     return arr.map(s => String(s).slice(0, 200))
   } catch (e) {
     console.log('AI-генерация не удалась:', e.message)
+    return null
+  }
+}
+
+// ============ ГОЛОСОВЫЕ (TTS) ============
+async function makeVoice(text) {
+  try {
+    const clean = text.replace(/[«»"'()]/g, '').slice(0, 300)
+    const resp = await fetch(`https://text.pollinations.ai/${encodeURIComponent(clean)}?model=openai-audio&voice=ash`, {
+      signal: AbortSignal.timeout(30000)
+    })
+    if (!resp.ok) { console.log('VOICE: статус', resp.status); return null }
+    const buf = Buffer.from(await resp.arrayBuffer())
+    if (buf.length < 2000) { console.log('VOICE: файл слишком маленький'); return null }
+    console.log('VOICE: озвучка готова,', Math.round(buf.length / 1024), 'КБ')
+    return buf
+  } catch (e) {
+    console.log('VOICE ошибка:', e.message)
     return null
   }
 }
@@ -641,13 +682,15 @@ async function startPair(aId, bId) {
     let dialog = await generateAIDialog()
     const isAI = !!dialog
     if (!dialog) dialog = pickDialog()
-    const pair = { id: pairId, aId, bId, dialog, step: 0, running: true, isAI }
+    pairCounterForVoice++
+    const voicePair = VOICE_ENABLED && (pairCounterForVoice % VOICE_EVERY_N_PAIRS === 0)
+    const pair = { id: pairId, aId, bId, dialog, step: 0, running: true, isAI, voicePair }
     pairs.set(pairId, pair)
     a.pairId = pairId
     b.pairId = pairId
     a.lastPair = bId
     b.lastPair = aId
-    logEvent(a, `▶ пара с акк ${bId} (id=${pairId}, ${dialog.length} реплик${isAI ? ', 🤖 AI' : ''})`)
+    logEvent(a, `▶ пара с акк ${bId} (id=${pairId}, ${dialog.length} реплик${isAI ? ', 🤖 AI' : ''}${voicePair ? ', 🎙 голос' : ''})`)
     logEvent(b, `▶ пара с акк ${aId} (id=${pairId})`)
     scheduleStep(pairId, randomInt(5, 20))
     return pairId
@@ -704,7 +747,8 @@ async function sendStep(pairId) {
   const text = pair.dialog[pair.step]
   const speaker = (pair.step % 2 === 0) ? a : b
   const listener = (pair.step % 2 === 0) ? b : a
-  const usedJid = await trySend(speaker, listener, text)
+  const asVoice = pair.voicePair && (pair.step % 3 === 1) // голосовые — примерно каждая 3-я реплика
+  const usedJid = await trySend(speaker, listener, text, asVoice)
   if (!usedJid) {
     logEvent(speaker, `❌ адрес акк ${listener.id} неизвестен — нужно «Знакомство»`)
     tgSend(`⚠️ Акк ${speaker.id}: адрес акк ${listener.id} неизвестен.\nНапиши в ТГ: /seed ${listener.id}`)
