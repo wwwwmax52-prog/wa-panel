@@ -173,65 +173,198 @@ async function tgPoll() {
   } catch (e) { /* polling тихо */ }
 }
 
-async function handleTgCommand(text) {
-  const parts = text.split(/\s+/)
-  const cmd = parts[0].toLowerCase()
-  const arg1 = parts[1]
-  const arg2 = parts[2]
+const TG_MAIN_MENU = {
+  reply_markup: {
+    inline_keyboard: [
+      [{ text: '📊 Статистика', callback_data: 'stats' }, { text: '📋 Статус', callback_data: 'status' }],
+      [{ text: '▶ Старт прогрева', callback_data: 'resume' }, { text: '⏹ Стоп прогрева', callback_data: 'pause' }],
+      [{ text: '🔀 Перемешать пары', callback_data: 'shuffle' }, { text: '▶ Спаррить сейчас', callback_data: 'force' }],
+      [{ text: '📱 QR и подключение', callback_data: 'qrmenu' }, { text: '❓ Помощь', callback_data: 'help' }]
+    ]
+  }
+}
 
-  if (cmd === '/help' || cmd === '/start@') {
+function accountButtons(prefix) {
+  const rows = []
+  let row = []
+  for (const id of ACCOUNT_IDS) {
+    row.push({ text: `Акк ${id}`, callback_data: `${prefix}${id}` })
+    if (row.length === 5) { rows.push(row); row = [] }
+  }
+  if (row.length) rows.push(row)
+  rows.push([{ text: '⬅️ Назад', callback_data: 'menu' }])
+  return { reply_markup: { inline_keyboard: rows } }
+}
+
+async function tgSendMenu(text = '📱 Главное меню') {
+  await tgSendWithButtons(text, TG_MAIN_MENU)
+}
+
+async function tgSendWithButtons(text, buttons) {
+  if (!TG_TOKEN || !TG_CHAT_ID) return
+  try {
+    await fetch(`https://api.telegram.org/bot${TG_TOKEN}/sendMessage`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ chat_id: TG_CHAT_ID, text, ...buttons })
+    })
+  } catch (e) {}
+}
+
+async function tgAnswerCallback(callbackId) {
+  if (!callbackId) return
+  try {
+    await fetch(`https://api.telegram.org/bot${TG_TOKEN}/answerCallbackQuery`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ callback_query_id: callbackId })
+    })
+  } catch (e) {}
+}
+
+async function tgPairFree() {
+  for (const id of ACCOUNT_IDS) {
+    if (!accounts[id].busy) accounts[id].cooldownUntil = 0
+  }
+  for (let i = 0; i < Math.floor(ACCOUNT_IDS.length / 2); i++) {
+    await tryAutoPair()
+  }
+}
+
+async function handleTgCallback(data, callbackId) {
+  await tgAnswerCallback(callbackId)
+
+  if (data === 'menu') { await tgSendMenu(); return }
+
+  if (data === 'help') {
     await tgSend(
-`🤖 Команды управления:
+`🤖 Команды и кнопки:
 /status — все аккаунты
 /qr N — QR аккаунта N (фото)
-/pair N номер — код связи (напр. /pair 3 79001234567)
-/start — старт прогрева
-/stop — пауза прогрева
+/pair N номер — код связи
+/resume, /stop — прогрев
 /shuffle — перемешать пары
 /force — спаррить сейчас
-/stats — статистика за неделю
-/reset N — сброс сессии аккаунта N
-/seed N — знакомство аккаунта N с центром
-/help — это сообщение`)
+/stats — статистика
+/reset N — сброс сессии
+/seed N — знакомство
+/menu — это меню`)
     return
   }
 
-  if (cmd === '/start') {
-    enginePaused = false
-    for (const id of ACCOUNT_IDS) accounts[id].cooldownUntil = 0
-    logEvent(accounts[HUB_ID], '▶ прогрев возобновлён (TG)')
-    await tgSend('▶ Прогрев запущен')
-    tryAutoPair()
+  if (data === 'status') { await handleTgCommand('/status'); return }
+  if (data === 'stats') { await handleTgCommand('/stats'); return }
+
+  if (data === 'shuffle') {
+    if (enginePaused) { await tgSend('⏸ Прогрев на паузе. Сначала нажми «Старт прогрева».'); return }
+    for (const id of [...pairs.keys()]) await stopPair(id, 'перемешивание (TG)')
+    await tgPairFree()
+    await tgSend(`🔀 Пары перемешаны. Активных пар: ${pairs.size}`)
     return
   }
 
-  if (cmd === '/stop') {
+  if (data === 'force') {
+    if (enginePaused) { await tgSend('⏸ Прогрев на паузе. Сначала нажми «Старт прогрева».'); return }
+    await tgPairFree()
+    await tgSend(`▶ Запустил спарринг. Активных пар: ${pairs.size}`)
+    return
+  }
+
+  if (data === 'pause') {
     enginePaused = true
-    for (const id of [...pairs.keys()]) stopPair(id, 'пауза (TG)')
+    for (const id of [...pairs.keys()]) await stopPair(id, 'пауза (TG)')
     logEvent(accounts[HUB_ID], '⏸ прогрев на паузе (TG)')
     await tgSend('⏸ Прогрев остановлен. Аккаунты онлайн, QR не слетит.')
     return
   }
 
+  if (data === 'resume') {
+    enginePaused = false
+    logEvent(accounts[HUB_ID], '▶ прогрев возобновлён (TG)')
+    await tgSend('▶ Прогрев запущен')
+    await tgPairFree()
+    return
+  }
+
+  if (data === 'qrmenu') {
+    await tgSendWithButtons('📱 Выбери аккаунт:', accountButtons('qr_'))
+    return
+  }
+
+  if (data.startsWith('qr_')) {
+    const id = +data.slice(3)
+    const a = accounts[id]
+    if (!a) { await tgSend('Нет такого аккаунта. Пример: /qr 3'); return }
+    const buttons = {
+      reply_markup: {
+        inline_keyboard: [
+          [{ text: '🔄 QR заново', callback_data: `qr_${id}` }],
+          [{ text: '🔑 Сбросить сессию', callback_data: `reset_${id}` }],
+          [{ text: '⬅️ Назад', callback_data: 'qrmenu' }]
+        ]
+      }
+    }
+    if (a.number) {
+      await tgSendWithButtons(`Акк ${id} уже подключён (${a.number}) ✅`, buttons)
+      return
+    }
+    if (!a.qrBuffer) {
+      await tgSendWithButtons(`У аккаунта ${id} пока нет QR. Подожди 15 сек и нажми снова.`, buttons)
+      return
+    }
+    await tgSendPhotoQr(id)
+    await tgSendWithButtons(`Аккаунт ${id} — что сделать?`, buttons)
+    return
+  }
+
+  if (data.startsWith('reset_')) {
+    const id = +data.slice(6)
+    const a = accounts[id]
+    if (!a) { await tgSend('Нет такого аккаунта. Пример: /reset 3'); return }
+    if (a.pairId) await stopPair(a.pairId, 'сброс (TG)')
+    try { a.sock?.end(undefined) } catch (e) {}
+    wipeSession(id)
+    a.number = null
+    a.qr = null
+    a.qrBuffer = null
+    logEvent(a, '🔑 сброс сессии (TG)')
+    await tgSend(`🔑 Акк ${id}: сессия сброшена. Новый QR через ~15 сек.`)
+    setTimeout(() => startAccount(id), 2000)
+    return
+  }
+}
+
+async function handleTgCommand(text) {
+  const parts = text.trim().split(/\s+/)
+  const cmd = parts[0].toLowerCase().split('@')[0]
+  const arg1 = parts[1]
+  const arg2 = parts.slice(2).join('')
+
+  if (cmd === '/menu' || cmd === '/start') { await tgSendMenu(); return }
+  if (cmd === '/help') { await handleTgCallback('help'); return }
+  if (cmd === '/stop') { await handleTgCallback('pause'); return }
+  if (cmd === '/resume') { await handleTgCallback('resume'); return }
+  if (cmd === '/shuffle') { await handleTgCallback('shuffle'); return }
+  if (cmd === '/force') { await handleTgCallback('force'); return }
+  if (cmd === '/qr') { await handleTgCallback(arg1 ? 'qr_' + (+arg1) : 'qrmenu'); return }
+  if (cmd === '/reset') { await handleTgCallback('reset_' + (+arg1 || 0)); return }
+
   if (cmd === '/status') {
     const lines = ['📱 Статус аккаунтов:']
     for (const id of ACCOUNT_IDS) {
       const a = accounts[id]
-      let st = a.status
-      if (a.number) {
-        if (a.busy && a.pairId && pairs.has(a.pairId)) {
-          const p = pairs.get(a.pairId)
-          const partner = p.aId === id ? p.bId : p.aId
-          st = `🔄 пара с ${partner} (${p.step + 1}/${p.dialog.length})${p.isAI ? ' 🤖' : ''}`
-        } else if (Date.now() < (a.cooldownUntil || 0)) {
-          st = `💤 отдых до ${fmtMSK(a.cooldownUntil)}`
-        } else {
-          st = '⏳ свободен'
-        }
-        lines.push(`Акк ${id}: ${a.number} · ${st} · реплик ${a.counter}/${DAILY_LIMIT}`)
+      if (!a.number) { lines.push(`Акк ${id}: ${a.status}`); continue }
+      let st
+      if (a.busy && a.pairId && pairs.has(a.pairId)) {
+        const p = pairs.get(a.pairId)
+        const partner = p.aId === id ? p.bId : p.aId
+        st = `🔄 пара с ${partner} (${p.step + 1}/${p.dialog.length})${p.isAI ? ' 🤖' : ''}`
+      } else if (Date.now() < (a.cooldownUntil || 0)) {
+        st = `💤 отдых до ${fmtMSK(a.cooldownUntil)}`
       } else {
-        lines.push(`Акк ${id}: ${st}`)
+        st = '⏳ свободен'
       }
+      lines.push(`Акк ${id}: ${a.number} · ${st} · реплик ${a.counter}/${DAILY_LIMIT}`)
     }
     lines.push(`⚙️ Прогрев: ${enginePaused ? '⏸ пауза' : '▶ работает'}`)
     lines.push(`🔄 Активных пар: ${pairs.size}`)
@@ -239,41 +372,18 @@ async function handleTgCommand(text) {
     return
   }
 
-  if (cmd === '/qr') {
-    const id = +arg1
-    const a = accounts[id]
-    if (!a) { await tgSend('Укажи номер: /qr 3'); return }
-    if (a.number) { await tgSend(`Акк ${id} уже подключён (${a.number}) ✅`); return }
-    if (!a.qrBuffer) { await tgSend(`У аккаунта ${id} пока нет QR. Подожди 10–20 сек и повтори /qr ${id}`); return }
-    await tgSendPhotoQr(id)
-    return
-  }
-
   if (cmd === '/pair') {
     const id = +arg1
-    const phone = (arg2 || '').replace(/\D/g, '')
+    const phone = arg2.replace(/\D/g, '')
     const a = accounts[id]
-    if (!a) { await tgSend('Формат: /pair 3 79001234567'); return }
+    if (!a || !phone) { await tgSend('Формат: /pair 3 79001234567'); return }
     try {
-      if (!a.sock || !phone) throw new Error('проверь номер')
+      if (!a.sock) throw new Error('аккаунт ещё не запущен')
       const code = await a.sock.requestPairingCode(phone)
-      await tgSend(`🔗 Код связи для акк ${id}:\n\n${code}\n\nWhatsApp → Связанные устройства → «Связать по номеру телефона» → введи номер ${phone} и этот код.`)
+      await tgSend(`🔗 Код связи для акк ${id}:\n\n${code}\n\nWhatsApp → Связанные устройства → «Связать по номеру телефона» → номер ${phone} и этот код.`)
     } catch (e) {
       await tgSend('Ошибка: ' + e.message)
     }
-    return
-  }
-
-  if (cmd === '/shuffle') {
-    await shufflePairs()
-    await tgSend('🔀 Пары перемешаны')
-    return
-  }
-
-  if (cmd === '/force') {
-    for (const id of ACCOUNT_IDS) accounts[id].cooldownUntil = 0
-    await tryAutoPair()
-    await tgSend('▶ Спарено')
     return
   }
 
@@ -293,32 +403,16 @@ async function handleTgCommand(text) {
     return
   }
 
-  if (cmd === '/reset') {
-    const id = +arg1
-    const a = accounts[id]
-    if (!a) { await tgSend('Укажи номер: /reset 3'); return }
-    if (a.pairId) stopPair(a.pairId, 'сброс (TG)')
-    try { a.sock?.end(undefined) } catch (e) {}
-    wipeSession(id)
-    a.number = null
-    a.qr = null
-    a.qrBuffer = null
-    logEvent(a, '🔑 сброс сессии (TG)')
-    await tgSend(`🔑 Акк ${id}: сессия сброшена, новый QR через ~15 сек (команда /qr ${id})`)
-    setTimeout(() => startAccount(id), 2000)
-    return
-  }
-
   if (cmd === '/seed') {
     const p = +arg1
     if (!accounts[p] || p === HUB_ID) { await tgSend('Укажи номер: /seed 3'); return }
     seed.partner = p
     seed.until = Date.now() + SEED_WINDOW_SEC * 1000
-    await tgSend(`🔗 Режим знакомства с акк ${p}.\nОтправь с телефона любое сообщение между акк ${p} и акк ${HUB_ID} в течение ${SEED_WINDOW_SEC} сек.`)
+    await tgSend(`🔗 Режим знакомства с акк ${p}.\nОтправь с телефона сообщение между акк ${p} и акк ${HUB_ID} в течение ${SEED_WINDOW_SEC} сек.`)
     return
   }
 
-  await tgSend('Не понял команду. /help — список команд')
+  await tgSendMenu('Не понял. Вот меню:')
 }
 
 // ============ ХЕЛПЕРЫ ============
