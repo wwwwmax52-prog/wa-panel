@@ -1105,6 +1105,11 @@ app.post('/pair/stopall', (req, res) => {
   res.redirect('/')
 })
 
+// если адрес открыли GET-ом (обновление страницы) — просто домой
+app.get(['/pair/shuffle', '/pair/force', '/pair/stopall', '/engine/pause', '/engine/resume'], (req, res) => {
+  res.redirect('/')
+})
+
 app.post('/pair/shuffle', async (req, res) => {
   await shufflePairs()
   res.redirect('/')
