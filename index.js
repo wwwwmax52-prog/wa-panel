@@ -733,10 +733,24 @@ function stopPair(pairId, reason) {
 function scheduleStep(pairId, delaySec) {
   const pair = pairs.get(pairId)
   if (!pair || !pair.running) return
-  setTimeout(() => sendStep(pairId), delaySec * 1000)
+  if (pair.stepTimer) clearTimeout(pair.stepTimer)
+  pair.stepTimer = setTimeout(() => sendStep(pairId), delaySec * 1000)
 }
 
 async function sendStep(pairId) {
+  const pair = pairs.get(pairId)
+  if (!pair || !pair.running) return
+  // защита от параллельных шагов (двойных таймеров после реконнектов)
+  if (pair.stepLock) return
+  pair.stepLock = true
+  try {
+    await doSendStep(pairId)
+  } finally {
+    pair.stepLock = false
+  }
+}
+
+async function doSendStep(pairId) {
   const pair = pairs.get(pairId)
   if (!pair || !pair.running) return
   const a = accounts[pair.aId], b = accounts[pair.bId]
