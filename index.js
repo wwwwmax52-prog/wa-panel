@@ -118,6 +118,9 @@ for (const id of ACCOUNT_IDS) {
     weekMessages: 0,
     weekReactions: 0,
     weekChats: new Set()
+    daySent: 0,
+    dayReceived: 0,
+    online: false
   }
 }
 
@@ -493,6 +496,19 @@ function rememberInbox(acc, jid, msgId) {
   acc.inbox.push({ jid, msgId, ts: Date.now() })
   acc.inbox = acc.inbox.slice(-10)
 }
+async function reconnectAccount(id) {
+  const a = accounts[id]
+  if (!a || a.reconnecting) return
+  a.reconnecting = true
+  a.online = false
+  logEvent(a, '🔄 переподключаю (соединение умерло)...')
+  if (a.pairId) stopPair(a.pairId, 'переподключение')
+  try { a.sock?.end(undefined) } catch (e) {}
+  setTimeout(async () => {
+    try { await startAccount(id) } catch (e) {}
+    a.reconnecting = false
+  }, 3000)
+}
 async function trySend(speaker, targetAcc, text, asVoice) {
   if (!speaker?.sock) return null
   for (const jid of candidatesFor(targetAcc)) {
@@ -525,7 +541,12 @@ async function trySend(speaker, targetAcc, text, asVoice) {
       speaker.weekChats.add(jid)
       return jid
     } catch (e) {
+      } catch (e) {
       console.log(`ACC${speaker.id}: попытка на ${jid.split('@')[1]} не удалась: ${e.message}`)
+      // если ошибка сетевая — соединение умерло, переподключаем
+      if (/connection|timeout|closed|disconn|ECONN|stream/i.test(e.message)) {
+        reconnectAccount(speaker.id)
+        return null
     }
   }
   return null
@@ -646,7 +667,7 @@ function getFreeAccounts() {
   const now = Date.now()
   return ACCOUNT_IDS
     .map(id => accounts[id])
-    .filter(a => a.number && a.sock && !a.busy && now >= (a.cooldownUntil || 0))
+    .filter(a => a.number && a.sock && a.online && !a.busy && now >= (a.cooldownUntil || 0))
     .sort((a, b) => (a.waitingSince || 0) - (b.waitingSince || 0))
 }
 
@@ -797,6 +818,7 @@ async function startAccount(id) {
       logEvent(a, 'жду QR')
     }
     if (connection === 'open') {
+      a.online = true
       a.status = 'Подключён ✅'
       a.qr = null
       a.qrBuffer = null
@@ -808,6 +830,7 @@ async function startAccount(id) {
     }
     if (connection === 'close') {
       const code = lastDisconnect?.error?.output?.statusCode
+      a.online = false
       a.status = 'Отключён'
       if (a.pairId) stopPair(a.pairId, 'аккаунт отключён')
       logEvent(a, `соединение закрыто, код ${code}`)
@@ -1104,3 +1127,18 @@ setInterval(async () => {
   lines.push(`Активных пар сейчас: ${pairs.size}`)
   await tgSend(lines.join('\n'))
 }, 3600000)
+
+  // Проверка здоровья соединений
+setInterval(async () => {
+  for (const id of ACCOUNT_IDS) {
+    const a = accounts[id]
+    if (!a.number || !a.online || a.reconnecting) continue
+    try {
+      await a.sock.profilePictureUrl(a.number + '@s.whatsapp.net')
+    } catch (e) {
+      logEvent(a, '🩺 health-check не прошёл: ' + e.message)
+      reconnectAccount(id)
+    }
+  }
+}, 10 * 60000)
+  
