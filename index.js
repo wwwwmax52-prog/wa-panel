@@ -509,6 +509,7 @@ async function reconnectAccount(id) {
     a.reconnecting = false
   }, 3000)
 }
+
 async function trySend(speaker, targetAcc, text, asVoice) {
   if (!speaker?.sock) return null
   for (const jid of candidatesFor(targetAcc)) {
@@ -528,6 +529,7 @@ async function trySend(speaker, targetAcc, text, asVoice) {
           speaker.lastMsgAt = Date.now()
           checkReset(speaker)
           speaker.weekMessages++
+          speaker.daySent++
           speaker.weekChats.add(jid)
           return jid
         }
@@ -538,15 +540,15 @@ async function trySend(speaker, targetAcc, text, asVoice) {
       speaker.lastMsgAt = Date.now()
       checkReset(speaker)
       speaker.weekMessages++
+      speaker.daySent++
       speaker.weekChats.add(jid)
       return jid
     } catch (e) {
-      } catch (e) {
       console.log(`ACC${speaker.id}: попытка на ${jid.split('@')[1]} не удалась: ${e.message}`)
-      // если ошибка сетевая — соединение умерло, переподключаем
       if (/connection|timeout|closed|disconn|ECONN|stream/i.test(e.message)) {
         reconnectAccount(speaker.id)
         return null
+      }
     }
   }
   return null
