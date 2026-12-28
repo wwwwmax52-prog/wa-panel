@@ -8,7 +8,7 @@ import makeWASocket, {
 } from '@whiskeysockets/baileys'
 
 // ============ НАСТРОЙКИ ============
-const ACCOUNT_IDS = [1, 2, 3, 4]
+const ACCOUNT_IDS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
 const HUB_ID = 1
 const QUIET_ENABLED = false
 const QUIET_START = 23
@@ -21,28 +21,27 @@ const COOLDOWN_MIN_MS = 30000
 const COOLDOWN_MAX_MS = 120000
 const NOADDR_PENALTY_MS = 5 * 60000
 
-// Реакции
 const REACT_ENABLED = true
 const REACT_MIN_MS = 2 * 60000
 const REACT_MAX_MS = 8 * 60000
 const REACT_MAX_AGE_MS = 5 * 60000
 const EMOJIS = ['😂', '❤️', '👍', '🔥', '😍', '🤝', '🙏']
-// Голосовые сообщения
-const VOICE_ENABLED = true
-const VOICE_EVERY_N_PAIRS = 3      // голосовая в каждом 3-м диалоге
-let pairCounterForVoice = 0
 
-// Статистика
 const WEEK_MS = 7 * 24 * 3600 * 1000
 
-// Telegram (переменные на Render)
 const TG_TOKEN = process.env.TG_TOKEN || ''
 const TG_CHAT_ID = process.env.TG_CHAT_ID || ''
-// Адрес твоей панели (для отправки QR-фото в TG)
 const PANEL_URL = (process.env.PANEL_URL || 'https://wa-panel-q190.onrender.com').replace(/\/$/, '')
 
-// Нейросеть
-const AI_MODEL = 'meta-llama/llama-3.1-8b-instruct:free'
+const GH_TOKEN = process.env.GH_TOKEN || ''
+const GH_OWNER = 'wwwwmax52-prog'
+const GH_REPO = 'wa-panel'
+const GH_FILE = 'stats.json'
+
+const VOICE_ENABLED = true
+const VOICE_EVERY_N_PAIRS = 3
+let pairCounterForVoice = 0
+
 const AI_DIALOGS = [
   'обсуждение футбольного матча вчера',
   'планы на выходные и поездка за город',
@@ -120,7 +119,10 @@ for (const id of ACCOUNT_IDS) {
     weekChats: new Set(),
     daySent: 0,
     dayReceived: 0,
-    online: false
+    online: false,
+    wasConnected: false,
+    reconnecting: false,
+    lastReconnectAt: 0
   }
 }
 
@@ -132,17 +134,19 @@ let lastTgReport = Date.now()
 let enginePaused = false
 
 // ============ TELEGRAM ============
+const tgLastSent = {}
 async function tgSend(text) {
   if (!TG_TOKEN || !TG_CHAT_ID) return
+  const now = Date.now()
+  if (tgLastSent[text] && now - tgLastSent[text] < 60000) return
+  tgLastSent[text] = now
   try {
     await fetch(`https://api.telegram.org/bot${TG_TOKEN}/sendMessage`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ chat_id: TG_CHAT_ID, text })
     })
-  } catch (e) {
-    console.log('TG ошибка:', e.message)
-  }
+  } catch (e) {}
 }
 
 async function tgSendPhotoQr(accId) {
@@ -154,15 +158,34 @@ async function tgSendPhotoQr(accId) {
       body: JSON.stringify({
         chat_id: TG_CHAT_ID,
         photo: `${PANEL_URL}/qr/${accId}.png?t=${Date.now()}`,
-        caption: `📱 QR аккаунта ${accId}\nОтсканируй: WhatsApp → Настройки → Связанные устройства. QR живёт ~60 сек и обновляется сам.`
+        caption: `📱 QR аккаунта ${accId}\nWhatsApp → Настройки → Связанные устройства. QR живёт ~60 сек и обновляется сам.`
       })
     })
-  } catch (e) {
-    console.log('TG фото ошибка:', e.message)
-  }
+  } catch (e) {}
 }
 
-// Приём команд из Telegram (polling)
+async function tgSendWithButtons(text, buttons) {
+  if (!TG_TOKEN || !TG_CHAT_ID) return
+  try {
+    await fetch(`https://api.telegram.org/bot${TG_TOKEN}/sendMessage`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ chat_id: TG_CHAT_ID, text, ...buttons })
+    })
+  } catch (e) {}
+}
+
+async function tgAnswerCallback(callbackId) {
+  if (!callbackId) return
+  try {
+    await fetch(`https://api.telegram.org/bot${TG_TOKEN}/answerCallbackQuery`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ callback_query_id: callbackId })
+    })
+  } catch (e) {}
+}
+
 let tgOffset = 0
 async function tgPoll() {
   if (!TG_TOKEN) return
@@ -173,7 +196,6 @@ async function tgPoll() {
     for (const upd of data.result) {
       tgOffset = upd.update_id + 1
       if (upd.callback_query) {
-        console.log('TG кнопка:', upd.callback_query.data)
         if (String(upd.callback_query.from.id) !== String(TG_CHAT_ID)) continue
         await handleTgCallback(upd.callback_query.data, upd.callback_query.id)
         continue
@@ -183,9 +205,7 @@ async function tgPoll() {
       if (String(msg.chat.id) !== String(TG_CHAT_ID)) continue
       await handleTgCommand(msg.text.trim())
     }
-  } catch (e) {
-    console.log('TG poll ошибка:', e.message)
-  }
+  } catch (e) {}
 }
 
 const TG_MAIN_MENU = {
@@ -215,28 +235,6 @@ async function tgSendMenu(text = '📱 Главное меню') {
   await tgSendWithButtons(text, TG_MAIN_MENU)
 }
 
-async function tgSendWithButtons(text, buttons) {
-  if (!TG_TOKEN || !TG_CHAT_ID) return
-  try {
-    await fetch(`https://api.telegram.org/bot${TG_TOKEN}/sendMessage`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ chat_id: TG_CHAT_ID, text, ...buttons })
-    })
-  } catch (e) {}
-}
-
-async function tgAnswerCallback(callbackId) {
-  if (!callbackId) return
-  try {
-    await fetch(`https://api.telegram.org/bot${TG_TOKEN}/answerCallbackQuery`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ callback_query_id: callbackId })
-    })
-  } catch (e) {}
-}
-
 async function tgPairFree() {
   for (const id of ACCOUNT_IDS) {
     if (!accounts[id].busy) accounts[id].cooldownUntil = 0
@@ -248,12 +246,9 @@ async function tgPairFree() {
 
 async function handleTgCallback(data, callbackId) {
   await tgAnswerCallback(callbackId)
-
   if (data === 'menu') { await tgSendMenu(); return }
-
   if (data === 'help') {
-    await tgSend(
-`🤖 Команды и кнопки:
+    await tgSend(`🤖 Команды и кнопки:
 /status — все аккаунты
 /qr N — QR аккаунта N (фото)
 /pair N номер — код связи
@@ -266,33 +261,28 @@ async function handleTgCallback(data, callbackId) {
 /menu — это меню`)
     return
   }
-
   if (data === 'status') { await handleTgCommand('/status'); return }
   if (data === 'stats') { await handleTgCommand('/stats'); return }
-
   if (data === 'shuffle') {
     if (enginePaused) { await tgSend('⏸ Прогрев на паузе. Сначала нажми «Старт прогрева».'); return }
-    for (const id of [...pairs.keys()]) await stopPair(id, 'перемешивание (TG)')
+    for (const id of [...pairs.keys()]) stopPair(id, 'перемешивание (TG)')
     await tgPairFree()
     await tgSend(`🔀 Пары перемешаны. Активных пар: ${pairs.size}`)
     return
   }
-
   if (data === 'force') {
     if (enginePaused) { await tgSend('⏸ Прогрев на паузе. Сначала нажми «Старт прогрева».'); return }
     await tgPairFree()
     await tgSend(`▶ Запустил спарринг. Активных пар: ${pairs.size}`)
     return
   }
-
   if (data === 'pause') {
     enginePaused = true
-    for (const id of [...pairs.keys()]) await stopPair(id, 'пауза (TG)')
+    for (const id of [...pairs.keys()]) stopPair(id, 'пауза (TG)')
     logEvent(accounts[HUB_ID], '⏸ прогрев на паузе (TG)')
     await tgSend('⏸ Прогрев остановлен. Аккаунты онлайн, QR не слетит.')
     return
   }
-
   if (data === 'resume') {
     enginePaused = false
     logEvent(accounts[HUB_ID], '▶ прогрев возобновлён (TG)')
@@ -300,16 +290,14 @@ async function handleTgCallback(data, callbackId) {
     await tgPairFree()
     return
   }
-
   if (data === 'qrmenu') {
     await tgSendWithButtons('📱 Выбери аккаунт:', accountButtons('qr_'))
     return
   }
-
   if (data.startsWith('qr_')) {
     const id = +data.slice(3)
     const a = accounts[id]
-    if (!a) { await tgSend('Нет такого аккаунта. Пример: /qr 3'); return }
+    if (!a) { await tgSend('Нет такого аккаунта.'); return }
     const buttons = {
       reply_markup: {
         inline_keyboard: [
@@ -331,17 +319,17 @@ async function handleTgCallback(data, callbackId) {
     await tgSendWithButtons(`Аккаунт ${id} — что сделать?`, buttons)
     return
   }
-
   if (data.startsWith('reset_')) {
     const id = +data.slice(6)
     const a = accounts[id]
-    if (!a) { await tgSend('Нет такого аккаунта. Пример: /reset 3'); return }
-    if (a.pairId) await stopPair(a.pairId, 'сброс (TG)')
+    if (!a) { await tgSend('Нет такого аккаунта.'); return }
+    if (a.pairId) stopPair(a.pairId, 'сброс (TG)')
     try { a.sock?.end(undefined) } catch (e) {}
     wipeSession(id)
     a.number = null
     a.qr = null
     a.qrBuffer = null
+    a.wasConnected = false
     logEvent(a, '🔑 сброс сессии (TG)')
     await tgSend(`🔑 Акк ${id}: сессия сброшена. Новый QR через ~15 сек.`)
     setTimeout(() => startAccount(id), 2000)
@@ -373,13 +361,13 @@ async function handleTgCommand(text) {
       if (a.busy && a.pairId && pairs.has(a.pairId)) {
         const p = pairs.get(a.pairId)
         const partner = p.aId === id ? p.bId : p.aId
-        st = `🔄 пара с ${partner} (${p.step + 1}/${p.dialog.length})${p.isAI ? ' 🤖' : ''}`
+        st = `🔄 пара с ${partner} (${p.step + 1}/${p.dialog.length})${p.isAI ? ' 🤖' : ''}${p.voicePair ? ' 🎙' : ''}`
       } else if (Date.now() < (a.cooldownUntil || 0)) {
         st = `💤 отдых до ${fmtMSK(a.cooldownUntil)}`
       } else {
         st = '⏳ свободен'
       }
-      lines.push(`Акк ${id}: ${a.number} · ${st} · реплик ${a.counter}/${DAILY_LIMIT}`)
+      lines.push(`Акк ${id}: ${a.number} · ${st} · ↗${a.daySent} ↙${a.dayReceived} сегодня`)
     }
     lines.push(`⚙️ Прогрев: ${enginePaused ? '⏸ пауза' : '▶ работает'}`)
     lines.push(`🔄 Активных пар: ${pairs.size}`)
@@ -435,7 +423,7 @@ function logEvent(a, text) {
   if (!a) return
   const time = new Date().toLocaleTimeString('ru-RU', { timeZone: 'Europe/Moscow' })
   a.events.unshift(`[${time}] ${text}`)
-  a.events = a.events.slice(0, 3)
+  a.events = a.events.slice(0, 6)
   console.log(`ACC${a.id}: ${text}`)
 }
 function mskHour() {
@@ -465,7 +453,6 @@ function checkReset(a) {
     a.weekMessages = 0
     a.weekReactions = 0
     a.weekChats = new Set()
-    logEvent(a, '📊 недельная статистика обнулена')
   }
 }
 function randomInt(min, max) {
@@ -496,10 +483,17 @@ function rememberInbox(acc, jid, msgId) {
   acc.inbox.push({ jid, msgId, ts: Date.now() })
   acc.inbox = acc.inbox.slice(-10)
 }
+function wipeSession(id) {
+  try { fs.rmSync(`./auth_${id}`, { recursive: true, force: true }) } catch (e) {}
+}
+
 async function reconnectAccount(id) {
   const a = accounts[id]
   if (!a || a.reconnecting) return
+  // не чаще раза в 2 минуты на аккаунт
+  if (Date.now() - a.lastReconnectAt < 120000) return
   a.reconnecting = true
+  a.lastReconnectAt = Date.now()
   a.online = false
   logEvent(a, '🔄 переподключаю (соединение умерло)...')
   if (a.pairId) stopPair(a.pairId, 'переподключение')
@@ -510,6 +504,7 @@ async function reconnectAccount(id) {
   }, 3000)
 }
 
+// ============ ОТПРАВКА ============
 async function trySend(speaker, targetAcc, text, asVoice) {
   if (!speaker?.sock) return null
   for (const jid of candidatesFor(targetAcc)) {
@@ -553,8 +548,27 @@ async function trySend(speaker, targetAcc, text, asVoice) {
   }
   return null
 }
-function wipeSession(id) {
-  try { fs.rmSync(`./auth_${id}`, { recursive: true, force: true }) } catch (e) {}
+
+// ============ ГОЛОСОВЫЕ (Google TTS) ============
+async function makeVoice(text) {
+  try {
+    const clean = text.replace(/[«»"']/g, '').slice(0, 180)
+    const url = `https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl=ru&q=${encodeURIComponent(clean)}`
+    const resp = await fetch(url, {
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36'
+      },
+      signal: AbortSignal.timeout(30000)
+    })
+    if (!resp.ok) { console.log('VOICE: статус', resp.status); return null }
+    const buf = Buffer.from(await resp.arrayBuffer())
+    if (buf.length < 2000) { console.log('VOICE: файл слишком маленький'); return null }
+    console.log('VOICE: озвучка готова,', Math.round(buf.length / 1024), 'КБ')
+    return buf
+  } catch (e) {
+    console.log('VOICE ошибка:', e.message)
+    return null
+  }
 }
 
 // ============ НЕЙРОСЕТЬ (Pollinations) ============
@@ -590,44 +604,14 @@ async function generateAIDialog() {
       lastAIRequest = Date.now()
     }
     const text = await resp.text()
-    console.log('AI: сырой ответ (первые 150 симв.):', text.slice(0, 150))
     const jsonMatch = text.match(/\[[\s\S]*\]/)
-    if (!jsonMatch) {
-      console.log('AI: в ответе нет JSON-массива')
-      return null
-    }
+    if (!jsonMatch) { console.log('AI: нет JSON'); return null }
     const arr = JSON.parse(jsonMatch[0])
-    if (!Array.isArray(arr) || arr.length < 4) {
-      console.log('AI: массив слишком короткий:', arr.length)
-      return null
-    }
+    if (!Array.isArray(arr) || arr.length < 4) { console.log('AI: короткий массив'); return null }
     console.log('AI: диалог сгенерирован ✅')
     return arr.map(s => String(s).slice(0, 200))
   } catch (e) {
     console.log('AI-генерация не удалась:', e.message)
-    return null
-  }
-}
-
-// ============ ГОЛОСОВЫЕ (TTS) ============
-async function makeVoice(text) {
-  try {
-    const clean = text.replace(/[«»"']/g, '').slice(0, 180)
-    const url = `https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl=ru&q=${encodeURIComponent(clean)}`
-    const resp = await fetch(url, {
-      headers: {
-        'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36'
-      },
-      signal: AbortSignal.timeout(30000)
-    })
-    console.log('VOICE: статус', resp.status)
-    if (!resp.ok) return null
-    const buf = Buffer.from(await resp.arrayBuffer())
-    if (buf.length < 2000) { console.log('VOICE: файл слишком маленький'); return null }
-    console.log('VOICE: озвучка готова,', Math.round(buf.length / 1024), 'КБ')
-    return buf
-  } catch (e) {
-    console.log('VOICE ошибка:', e.message)
     return null
   }
 }
@@ -640,7 +624,7 @@ async function maybeReact() {
   const now = Date.now()
   for (const id of ACCOUNT_IDS) {
     const a = accounts[id]
-    if (!a.sock || !a.number) continue
+    if (!a.sock || !a.number || !a.online) continue
     if (now - a.lastReactAt < randomInt(REACT_MIN_MS, REACT_MAX_MS)) continue
     const candidates = a.inbox.filter(m => now - m.ts <= REACT_MAX_AGE_MS)
     if (!candidates.length) continue
@@ -651,14 +635,12 @@ async function maybeReact() {
         react: { text: emoji, key: { remoteJid: target.jid, id: target.msgId, fromMe: false } }
       })
       a.lastReactAt = now
-      a.lastMsgAt = now
       checkReset(a)
       a.weekReactions++
       a.weekChats.add(target.jid)
       logEvent(a, `⭐ реакция ${emoji} поставлена`)
       a.inbox = a.inbox.filter(m => m.msgId !== target.msgId)
     } catch (e) {
-      console.log(`ACC${a.id}: реакция не удалась: ${e.message}`)
       a.lastReactAt = now - REACT_MIN_MS / 2
     }
   }
@@ -703,7 +685,7 @@ async function shufflePairs() {
 async function startPair(aId, bId) {
   const a = accounts[aId], b = accounts[bId]
   if (!a || !b || a.busy || b.busy) return null
-  if (!a.sock || !b.sock || !a.number || !b.number) return null
+  if (!a.sock || !b.sock || !a.number || !b.number || !a.online || !b.online) return null
   a.busy = true; b.busy = true
   try {
     const pairId = pairCounter++
@@ -758,15 +740,12 @@ async function sendStep(pairId) {
   const pair = pairs.get(pairId)
   if (!pair || !pair.running) return
   const a = accounts[pair.aId], b = accounts[pair.bId]
-  if (!a.sock || !b?.sock) {
+  if (!a.sock || !b?.sock || !a.online || !b.online) {
     logEvent(a, 'пауза: кто-то не в сети')
     scheduleStep(pairId, 120)
     return
   }
-  if (isQuietHours()) {
-    stopPair(pairId, 'тихие часы')
-    return
-  }
+  if (isQuietHours()) { stopPair(pairId, 'тихие часы'); return }
   checkReset(a); checkReset(b)
   if (a.counter >= DAILY_LIMIT || b.counter >= DAILY_LIMIT) {
     stopPair(pairId, 'дневной лимит')
@@ -775,17 +754,16 @@ async function sendStep(pairId) {
   const text = pair.dialog[pair.step]
   const speaker = (pair.step % 2 === 0) ? a : b
   const listener = (pair.step % 2 === 0) ? b : a
-  const asVoice = pair.voicePair && (pair.step % 3 === 1) // голосовые — примерно каждая 3-я реплика
+  const asVoice = pair.voicePair && (pair.step % 3 === 1)
   const usedJid = await trySend(speaker, listener, text, asVoice)
   if (!usedJid) {
-    logEvent(speaker, `❌ адрес акк ${listener.id} неизвестен — нужно «Знакомство»`)
-    tgSend(`⚠️ Акк ${speaker.id}: адрес акк ${listener.id} неизвестен.\nНапиши в ТГ: /seed ${listener.id}`)
+    logEvent(speaker, `❌ не смог отправить акк ${listener.id}`)
     stopPair(pairId, 'нет адреса')
     return
   }
   if (!addr[listener.number]) addr[listener.number] = usedJid
   speaker.counter++
-  logEvent(speaker, `↗ ${listener.id}: «${text.slice(0, 30)}…»`)
+  logEvent(speaker, `↗ ${listener.id}: «${text.slice(0, 30)}…»${asVoice ? ' 🎙' : ''}`)
   pair.step++
   if (pair.step >= pair.dialog.length) {
     stopPair(pairId, 'завершён')
@@ -827,7 +805,11 @@ async function startAccount(id) {
       a.number = sock.user.id.split(':')[0]
       a.waitingSince = Date.now()
       logEvent(a, `подключён, номер ${a.number}`)
-      tgSend(`✅ Акк ${id} подключён: ${a.number}`)
+      // уведомление только при ПЕРВОМ подключении сессии
+      if (!a.wasConnected) {
+        tgSend(`✅ Акк ${id} подключён: ${a.number}`)
+        a.wasConnected = true
+      }
       setTimeout(() => tryAutoPair(), 5000)
     }
     if (connection === 'close') {
@@ -840,10 +822,12 @@ async function startAccount(id) {
         setTimeout(() => startAccount(id), 5000)
       } else {
         a.status = 'Вышел — создаю новый QR...'
-        logEvent(a, 'сброс старой сессии, будет новый QR')
-        tgSend(`❌ Акк ${id} (${a.number || 'номер неизвестен'}) вышел.\nНовый QR: напиши /qr ${id}`)
         a.number = null
         wipeSession(id)
+        if (a.wasConnected) {
+          tgSend(`❌ Акк ${id} вышел. Новый QR: /qr ${id}`)
+          a.wasConnected = false
+        }
         setTimeout(() => startAccount(id), 3000)
       }
     }
@@ -873,25 +857,86 @@ async function startAccount(id) {
       if (ts && Date.now() - ts > 5 * 60 * 1000) continue
       checkReset(a)
       a.weekMessages++
+      a.dayReceived++
       if (rjid) a.weekChats.add(rjid)
       logEvent(a, `входящее от ${rjid.split('@')[0]}`)
     }
   })
 }
 
+// ============ СТАТИСТИКА (GitHub) ============
+async function statsLoad() {
+  try {
+    const resp = await fetch(`https://api.github.com/repos/${GH_OWNER}/${GH_REPO}/contents/${GH_FILE}`, {
+      headers: { 'Authorization': `token ${GH_TOKEN}`, 'User-Agent': 'wa-panel' }
+    })
+    if (!resp.ok) { console.log('STATS: файла ещё нет'); return }
+    const data = await resp.json()
+    const saved = JSON.parse(Buffer.from(data.content, 'base64').toString('utf8'))
+    for (const id of ACCOUNT_IDS) {
+      const s = saved[id]
+      if (s && accounts[id].number) {
+        accounts[id].daySent = s.sent || 0
+        accounts[id].dayReceived = s.received || 0
+      }
+    }
+    console.log('STATS: загружена из GitHub ✅')
+  } catch (e) {
+    console.log('STATS ошибка загрузки:', e.message)
+  }
+}
+
+async function statsSave() {
+  if (!GH_TOKEN) return
+  try {
+    const toSave = {}
+    for (const id of ACCOUNT_IDS) {
+      toSave[id] = { sent: accounts[id].daySent, received: accounts[id].dayReceived }
+    }
+    let sha = null
+    const getResp = await fetch(`https://api.github.com/repos/${GH_OWNER}/${GH_REPO}/contents/${GH_FILE}`, {
+      headers: { 'Authorization': `token ${GH_TOKEN}`, 'User-Agent': 'wa-panel' }
+    })
+    if (getResp.ok) sha = (await getResp.json()).sha
+    await fetch(`https://api.github.com/repos/${GH_OWNER}/${GH_REPO}/contents/${GH_FILE}`, {
+      method: 'PUT',
+      headers: { 'Authorization': `token ${GH_TOKEN}`, 'User-Agent': 'wa-panel', 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        message: 'stats update',
+        content: Buffer.from(JSON.stringify(toSave)).toString('base64'),
+        ...(sha ? { sha } : {})
+      })
+    })
+  } catch (e) {
+    console.log('STATS ошибка сохранения:', e.message)
+  }
+}
+
 // ============ ВЕБ-ПАНЕЛЬ ============
 const app = express()
 app.use(express.urlencoded({ extended: true }))
 
-// QR как PNG — по этой ссылке Telegram забирает фото
 app.get('/qr/:id.png', (req, res) => {
   const a = accounts[+req.params.id]
-  if (!a?.qrBuffer) {
-    res.status(404).send('QR не готов, подожди 10 сек')
-    return
-  }
+  if (!a?.qrBuffer) { res.status(404).send('QR не готов'); return }
   res.set('Content-Type', 'image/png')
   res.send(a.qrBuffer)
+})
+
+app.get('/testtg', async (req, res) => {
+  let sendResult = 'не выполнено'
+  try {
+    const r = await fetch(`https://api.telegram.org/bot${TG_TOKEN}/sendMessage`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ chat_id: TG_CHAT_ID, text: '🔧 Тест отправки — всё работает!' })
+    })
+    const d = await r.json()
+    sendResult = d.ok ? 'успех ✅' : 'ошибка: ' + JSON.stringify(d).slice(0, 200)
+  } catch (e) {
+    sendResult = 'fetch упал: ' + e.message
+  }
+  res.send(`<pre>TOKEN: ${TG_TOKEN ? 'установлен' : 'НЕТ ❌'}\nCHAT_ID: ${TG_CHAT_ID || 'НЕТ ❌'}\nОтправка: ${sendResult}</pre>`)
 })
 
 function weeklyTotalsHTML() {
@@ -910,7 +955,7 @@ function activePairsHTML() {
   let html = ''
   for (const p of pairs.values()) {
     html += `<div class="pair-row">
-      <span class="ok">🔄 Пара #${p.id}: Акк ${p.aId} ↔ Акк ${p.bId}${p.isAI ? ' 🤖' : ''}</span>
+      <span class="ok">🔄 Пара #${p.id}: Акк ${p.aId} ↔ Акк ${p.bId}${p.isAI ? ' 🤖' : ''}${p.voicePair ? ' 🎙' : ''}</span>
       <span class="wait">реплика ${p.step + 1}/${p.dialog.length}</span>
     </div>`
   }
@@ -939,10 +984,7 @@ function seedControls() {
     const btn = acc?.number
       ? `<form method="post" action="/seed/${p}" style="display:inline"><button style="width:auto;padding:4px 10px">${addr[acc.number] ? '🔄' : '🔗'} Знакомство</button></form>`
       : ''
-    const hint = (seed.partner === p)
-      ? `<p class="wait">⏱ Отправь сейчас сообщение между акк ${p} и акк ${HUB_ID} (в любую сторону). До ${SEED_WINDOW_SEC} сек</p>`
-      : ''
-    return `<div class="seed"><span>Акк ${p}: ${st}</span> ${btn}${hint}</div>`
+    return `<div class="seed"><span>Акк ${p}: ${st}</span> ${btn}</div>`
   }).join('')
   return `<div class="pair"><b>🔗 Знакомство (адреса)</b>${rows}</div>`
 }
@@ -955,13 +997,14 @@ function card(a) {
     if (a.busy && a.pairId && pairs.has(a.pairId)) {
       const pair = pairs.get(a.pairId)
       const partnerId = pair.aId === a.id ? pair.bId : pair.aId
-      state = `<span class="ok">🔄 в паре с акк ${partnerId} (реплика ${pair.step + 1}/${pair.dialog.length})${pair.isAI ? ' 🤖' : ''}</span>`
+      state = `<span class="ok">🔄 в паре с акк ${partnerId} (реплика ${pair.step + 1}/${pair.dialog.length})${pair.isAI ? ' 🤖' : ''}${pair.voicePair ? ' 🎙' : ''}</span>`
     } else if (a.cooldownUntil && Date.now() < a.cooldownUntil) {
       state = `<span class="wait">💤 отдых до ${fmtMSK(a.cooldownUntil)}</span>`
     } else {
       state = `<span class="wait">⏳ свободен</span>`
     }
     inner += `<p>📞 ${a.number} · реплик: ${a.counter}/${DAILY_LIMIT}</p>`
+    inner += `<p>📅 сегодня: ↗ отправлено ${a.daySent} · ↙ получено ${a.dayReceived}</p>`
     if (a.lastMsgAt) inner += `<p>💬 последнее сообщение: ${agoText(a.lastMsgAt)} назад</p>`
     if (a.lastReactAt) inner += `<p>⭐ последняя реакция: ${agoText(a.lastReactAt)} назад</p>`
     inner += `<p>📊 за неделю: 📨 ${a.weekMessages} · ⭐ ${a.weekReactions} · 💬 чатов ${a.weekChats.size}</p>`
@@ -998,7 +1041,7 @@ button.red{background:#e74c3c}
 .log{margin-top:10px;background:#111;border-radius:8px;padding:10px;font-size:12px;color:#8ab4f8;word-break:break-all}
 .log div{margin-bottom:4px;border-bottom:1px solid #222;padding-bottom:4px}
 </style></head><body>
-<h2>📱 Панель WhatsApp-ботов (мульти-пары + AI + TG)</h2>
+<h2>📱 Панель WhatsApp-ботов</h2>
 <div class="pair"><b>⚙️ Прогрев: ${enginePaused ? '<span class="wait">⏸ НА ПАУЗЕ</span>' : '<span class="ok">▶ РАБОТАЕТ</span>'}</b>
   <form method="post" action="/engine/pause" style="display:inline"><button class="red" style="width:auto;padding:8px 16px">⏹ Стоп прогрев</button></form>
   <form method="post" action="/engine/resume" style="display:inline"><button style="width:auto;padding:8px 16px">▶ Старт прогрева</button></form>
@@ -1013,7 +1056,7 @@ ${seedControls()}
   <form method="post" action="/pair/shuffle" style="display:inline"><button style="width:auto;padding:8px 16px;background:#8e44ad">🔀 Перемешать пары</button></form>
 </div>
 <div class="grid">${cards}</div>
-<p style="color:#888">Обновление каждые 30 сек · Управление: Telegram-бот /help</p>
+<p style="color:#888">Обновление каждые 30 сек · Управление: Telegram /menu</p>
 </body></html>`)
 })
 
@@ -1039,6 +1082,7 @@ app.post('/account/:id/reset', (req, res) => {
   a.number = null
   a.qr = null
   a.qrBuffer = null
+  a.wasConnected = false
   logEvent(a, '🔑 сброс сессии — генерирую новый QR')
   setTimeout(() => startAccount(id), 2000)
   res.redirect('/')
@@ -1047,7 +1091,6 @@ app.post('/account/:id/reset', (req, res) => {
 app.post('/seed/:p', (req, res) => {
   seed.partner = +req.params.p
   seed.until = Date.now() + SEED_WINDOW_SEC * 1000
-  logEvent(accounts[HUB_ID], `режим знакомства с акк ${seed.partner}`)
   res.redirect('/')
 })
 
@@ -1082,30 +1125,10 @@ app.post('/engine/resume', (req, res) => {
   res.redirect('/')
 })
 
-app.get('/testtg', async (req, res) => {
-  const info = {
-    token_set: TG_TOKEN ? `да (${TG_TOKEN.length} симв., начинается: ${TG_TOKEN.slice(0, 8)}...)` : 'НЕТ ❌',
-    chat_id: TG_CHAT_ID || 'НЕТ ❌'
-  }
-  let sendResult = 'не выполнено'
-  try {
-    const r = await fetch(`https://api.telegram.org/bot${TG_TOKEN}/sendMessage`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ chat_id: TG_CHAT_ID, text: '🔧 Тест отправки с панели — если видишь это, всё работает!' })
-    })
-    const d = await r.json()
-    sendResult = d.ok ? 'успех ✅' : 'ошибка: ' + JSON.stringify(d).slice(0, 200)
-  } catch (e) {
-    sendResult = 'fetch упал: ' + e.message
-  }
-  res.send(`<pre>Настройки: ${JSON.stringify(info, null, 2)}\nОтправка: ${sendResult}</pre>`)
-})
-
 const PORT = process.env.PORT || 3000
 app.listen(PORT, () => {
   console.log('Панель запущена на порту ' + PORT)
-  tgSend('🚀 Сервер запущен. Управление в Telegram: /help')
+  tgSend('🚀 Сервер запущен. Управление: /menu')
 })
 
 for (const id of ACCOUNT_IDS) {
@@ -1115,6 +1138,22 @@ for (const id of ACCOUNT_IDS) {
 setInterval(() => tryAutoPair(), 30000)
 setInterval(() => maybeReact(), 30000)
 setInterval(() => tgPoll(), 3000)
+setTimeout(() => statsLoad(), 15000)
+setInterval(() => statsSave(), 5 * 60000)
+
+let lastDay = new Date().toLocaleDateString('ru-RU', { timeZone: 'Europe/Moscow' })
+setInterval(() => {
+  const today = new Date().toLocaleDateString('ru-RU', { timeZone: 'Europe/Moscow' })
+  if (today !== lastDay) {
+    lastDay = today
+    for (const id of ACCOUNT_IDS) {
+      accounts[id].daySent = 0
+      accounts[id].dayReceived = 0
+    }
+    statsSave()
+    tgSend('📅 Новый день — дневные счётчики обнулены')
+  }
+}, 60000)
 
 setInterval(async () => {
   if (Date.now() - lastTgReport < 24 * 3600 * 1000) return
@@ -1123,24 +1162,9 @@ setInterval(async () => {
   for (const id of ACCOUNT_IDS) {
     const a = accounts[id]
     if (a.number) {
-      lines.push(`Акк ${id} (${a.number}): реплик сегодня ${a.counter}, 📨${a.weekMessages} ⭐${a.weekReactions} 💬${a.weekChats.size} за неделю`)
+      lines.push(`Акк ${id}: ↗${a.daySent} ↙${a.dayReceived} сегодня · 📨${a.weekMessages} ⭐${a.weekReactions} за неделю`)
     }
   }
-  lines.push(`Активных пар сейчас: ${pairs.size}`)
+  lines.push(`Активных пар: ${pairs.size}`)
   await tgSend(lines.join('\n'))
 }, 3600000)
-
-  // Проверка здоровья соединений
-setInterval(async () => {
-  for (const id of ACCOUNT_IDS) {
-    const a = accounts[id]
-    if (!a.number || !a.online || a.reconnecting) continue
-    try {
-      await a.sock.profilePictureUrl(a.number + '@s.whatsapp.net')
-    } catch (e) {
-      logEvent(a, '🩺 health-check не прошёл: ' + e.message)
-      reconnectAccount(id)
-    }
-  }
-}, 10 * 60000)
-  
