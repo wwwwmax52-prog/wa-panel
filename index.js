@@ -117,7 +117,7 @@ for (const id of ACCOUNT_IDS) {
     weekStart: Date.now(),
     weekMessages: 0,
     weekReactions: 0,
-    weekChats: new Set()
+    weekChats: new Set(),
     daySent: 0,
     dayReceived: 0,
     online: false
