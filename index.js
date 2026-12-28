@@ -8,7 +8,7 @@ import makeWASocket, {
 } from '@whiskeysockets/baileys'
 
 // ============ НАСТРОЙКИ ============
-const ACCOUNT_IDS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+const ACCOUNT_IDS = [1, 2, 3, 4]
 const HUB_ID = 1
 const QUIET_ENABLED = false
 const QUIET_START = 23
