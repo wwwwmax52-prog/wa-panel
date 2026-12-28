@@ -13,7 +13,7 @@ const HUB_ID = 1
 const QUIET_ENABLED = false
 const QUIET_START = 23
 const QUIET_END = 7
-const DAILY_LIMIT = 100
+const DAILY_LIMIT = 99999
 const MINI_DELAY_MIN = 15
 const MINI_DELAY_MAX = 75
 const SEED_WINDOW_SEC = 120
@@ -444,9 +444,10 @@ function agoText(ts) {
   return `${Math.round(sec / 3600)} ч`
 }
 function checkReset(a) {
-  if (Date.now() - a.lastReset > 24 * 3600 * 1000) {
+  const today = new Date().toLocaleDateString('ru-RU', { timeZone: 'Europe/Moscow' })
+  if (a.lastResetDay !== today) {
     a.counter = 0
-    a.lastReset = Date.now()
+    a.lastResetDay = today
   }
   if (Date.now() - a.weekStart > WEEK_MS) {
     a.weekStart = Date.now()
